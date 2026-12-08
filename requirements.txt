@@ -1,0 +1,8 @@
+# 已在 Python 3.10 的 Windows 环境验证
+mujoco==3.2.4
+robosuite==1.5.1
+numpy==1.26.4
+mink==0.0.13
+opencv-python==4.11.0.86
+imageio==2.38.0
+imageio-ffmpeg==0.8.2

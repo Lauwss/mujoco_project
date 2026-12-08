@@ -103,7 +103,28 @@
 
 ## 运行现有原型
 
-项目使用 Python 3.10、MuJoCo 3.2.4 和 robosuite 1.5.1。在项目根目录运行以下命令。`mujoco` 是当前的 Conda 环境名。
+项目使用 Python 3.10，依赖版本列在 [requirements.txt](requirements.txt)。在项目根目录创建并安装环境：
+
+```powershell
+conda create -n mujoco python=3.10 pip
+conda activate mujoco
+python -m pip install -r requirements.txt
+```
+
+Windows 下，robosuite 1.5.1 需要在其 `utils` 目录中加载 MuJoCo DLL。还需要关闭 robosuite 的 EGL 渲染设置。在已激活的 `mujoco` 环境中执行：
+
+```powershell
+$packages = python -c "import sysconfig; print(sysconfig.get_paths()['purelib'])"
+Copy-Item -LiteralPath (Join-Path $packages 'mujoco\mujoco.dll') -Destination (Join-Path $packages 'robosuite\utils\mujoco.dll')
+$macros = Join-Path $packages 'robosuite\macros_private.py'
+if (-not (Test-Path -LiteralPath $macros)) {
+    Set-Content -LiteralPath $macros -Value 'MUJOCO_GPU_RENDERING = False' -Encoding ascii
+}
+```
+
+如果 `macros_private.py` 已存在，将其中的 `MUJOCO_GPU_RENDERING` 设为 `False`。自检中的 PyTorch 检测为可选项，基础仿真和演示无需安装 PyTorch。
+
+在项目根目录运行以下命令。`mujoco` 是当前的 Conda 环境名。
 
 工厂仿真使用 Panda、20 Hz 控制频率、0.05 m/s 带速和 3 秒补料间隔。这些参数在 `FactoryConfig` 中定义。演示和后续算法实验使用同一份基准配置。场景几何和接触摩擦在 `envs/xmls/factory_line_arena.xml` 中定义。
 
