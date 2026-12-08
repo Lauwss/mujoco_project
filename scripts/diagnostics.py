@@ -1,0 +1,247 @@
+"""??????????????????"""
+
+import os
+import sys
+import time
+from dataclasses import replace
+from pathlib import Path
+
+import imageio
+import numpy as np
+
+from controllers.panda import ArmCommand, PandaArm
+from policies.pickplace import PickPlacePolicy, PickPlaceTuning
+from scripts.demo import make_static_demo_env, run_episode
+from simulation.factory import FactoryLinePickPlace
+from simulation.factory_config import FactoryConfig
+
+RESULTS_DIR = Path(__file__).resolve().parent.parent / "results"
+TASKS = ["PickPlaceCan", "NutAssemblySquare"]
+
+
+def check_env():
+    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    print("=" * 62)
+    print("[1/4] 版本信息")
+    print(f"  Python    : {sys.version.split()[0]}")
+    import mujoco
+    import robosuite
+
+    print(f"  mujoco    : {mujoco.__version__}")
+    print(f"  robosuite : {robosuite.__version__}")
+    try:
+        import torch
+
+        print(f"  torch     : {torch.__version__}  (CUDA: {torch.cuda.is_available()})")
+        if torch.cuda.is_available():
+            print(f"  GPU       : {torch.cuda.get_device_name(0)}")
+    except ImportError:
+        print("  torch     : 未安装（可选）")
+
+    print("-" * 62)
+    print("[2/4] 物理仿真自检（无渲染，两任务各跑 100 步小幅随机动作）")
+    for task in TASKS:
+        env = robosuite.make(
+            task,
+            robots="Panda",
+            has_renderer=False,
+            has_offscreen_renderer=False,
+            use_camera_obs=False,
+            ignore_done=True,
+            control_freq=20,
+        )
+        obs = env.reset()
+        low, high = env.action_spec
+        t0 = time.time()
+        for _ in range(100):
+            env.step(np.random.uniform(low, high) * 0.3)
+        dt = time.time() - t0
+        print(
+            f"  {task:<18s} obs_dim={len(obs):3d} "
+            f"act_dim={env.action_spec[0].shape[0]} 100步耗时={dt:.2f}s  OK"
+        )
+        env.close()
+
+    print("-" * 62)
+    print("[3/4] 离屏渲染自检（截图保存到 results/）")
+    import imageio
+
+    for task in TASKS:
+        env = robosuite.make(
+            task,
+            robots="Panda",
+            has_renderer=False,
+            has_offscreen_renderer=True,
+            use_camera_obs=True,
+            camera_names=["frontview", "birdview"],
+            control_freq=20,
+        )
+        obs = env.reset()
+        for _ in range(5):
+            obs, _, _, _ = env.step(np.zeros(env.action_spec[0].shape[0]))
+        for cam in ["frontview", "birdview"]:
+            path = os.path.join(RESULTS_DIR, f"check_{task}_{cam}.png")
+            imageio.imwrite(path, obs[cam + "_image"])
+            print(f"  已保存 {path}")
+        env.close()
+
+    print("-" * 62)
+    print("[4/4] 全部通过！")
+    print("  接下来运行: python run.py demo --scene static")
+    print("=" * 62)
+
+
+def measure_speed(speed, steps=900):
+    env = FactoryLinePickPlace(
+        config=replace(FactoryConfig(), belt_speed=speed), hard_reset=False,
+        has_renderer=False, has_offscreen_renderer=False, use_camera_obs=False,
+        ignore_done=True,
+    )
+    ys, zs, misses, feds = [], [], 0, 0
+    timestep = env.control_timestep
+    try:
+        obs = env.reset()
+        feed_pos = obs["Can_pos"]
+        np.testing.assert_allclose(feed_pos, [-0.195, -0.88, 0.905])
+        action = np.zeros_like(env.action_spec[0])
+        action[-1] = -1.0
+        for _ in range(steps):
+            obs, _, _, info = env.step(action)
+            pos = obs["Can_pos"]
+            if info.get("conveyor_miss"):
+                misses += 1
+                np.testing.assert_allclose(pos, [10.0, 10.0, 10.0])
+            if info.get("conveyor_fed"):
+                feds += 1
+                np.testing.assert_allclose(pos, feed_pos)
+            if 0.881 < pos[2] < 0.921 and -0.95 < pos[1] < 0.9:
+                ys.append(pos[1])
+                zs.append(pos[2])
+    finally:
+        env.close()
+
+    ys_arr, zs_arr = np.array(ys), np.array(zs)
+    # ride: 逐步位移求和 / 骑行总时间 (剔除回收/进料传送跳变)
+    dy = np.abs(np.diff(ys_arr))
+    dy = dy[dy < 0.05]
+    ride = dy.sum() / max(len(dy) * timestep, 1e-9)
+    return ride, zs_arr.min(), zs_arr.max(), misses, feds
+
+
+def verify():
+    print("=" * 66)
+    print("工厂流水线环境验收 (罐头无干扰自由流过)")
+    print("-" * 66)
+    all_ok = True
+    for speed in [0.02, 0.05, 0.1]:
+        ride, zmin, zmax, misses, feds = measure_speed(speed)
+        speed_ok = abs(ride - speed) < speed * 0.02 + 0.001
+        z_ok = (zmax - zmin) < 0.01
+        cycle_ok = speed == 0.02 or (misses > 0 and feds > 0)
+        ok = speed_ok and z_ok and cycle_ok
+        all_ok &= ok
+        print(f"带速 {speed:.2f} m/s: ride={ride:.4f} m/s  "
+              f"z∈[{zmin:.3f},{zmax:.3f}] (波动{(zmax - zmin) * 1000:.1f}mm)  "
+              f"miss={misses} feds={feds}  {'OK' if ok else 'FAIL'}")
+    print("-" * 66)
+    print("验收通过!" if all_ok else "存在 FAIL 项")
+    return 0 if all_ok else 1
+
+
+def diagnose():
+    grasp_frames = []
+    final_can = None
+
+    def observe_step(step, before, after, previous_state, state):
+        nonlocal final_can
+        final_can = after.can_pos
+        if previous_state == "GRASP" and len(grasp_frames) < 40:
+            grasp_frames.append(before.images["frontview_image"])
+        if state != previous_state:
+            eef = after.arm.eef_pos
+            gripper = after.arm.gripper_qpos
+            xy_error = np.linalg.norm(eef[:2] - final_can[:2])
+            print(
+                f"t={step:3d} {previous_state:8s}->{state:8s} "
+                f"eef={np.round(eef, 3)} can={np.round(final_can, 3)} "
+                f"xy_err={xy_error:.3f} gq={np.round(gripper, 3)}"
+            )
+
+    env = make_static_demo_env(camera=True)
+    try:
+        tuning = PickPlaceTuning(
+            hover_timeout=150,
+            grasp_steps=46,
+            track_can_on_lift=False,
+            move_height=1.08,
+            place_height=0.94,
+            release_height=0.955,
+        )
+        policy = PickPlacePolicy(env.bin1_pos[:2], tuning)
+        run_episode(env, policy=policy, max_steps=400, observe_step=observe_step)
+        print(f"\n最终: can={np.round(final_can, 3)} success={env._check_success()}")
+    finally:
+        env.close()
+
+    if grasp_frames:
+        os.makedirs(RESULTS_DIR, exist_ok=True)
+        path = os.path.join(RESULTS_DIR, "grasp_moment.mp4")
+        imageio.mimwrite(path, grasp_frames, fps=10, quality=8)
+        print("GRASP 阶段视频已保存")
+
+
+def drive_to(env, obs, target, max_steps=150, tol=0.01, hover_z=1.0):
+    """两段式驱动: 先到目标上方悬停, 再垂直下探 (模拟真实抓取接近方式)"""
+    arm = PandaArm(env)
+    steps_used = 0
+
+    target = np.asarray(target)
+    hover = np.array([*target[:2], hover_z])
+    for waypoint in (hover, target):
+        command = ArmCommand(waypoint, gripper=0.0)
+        for _ in range(max_steps):
+            state = arm.read(obs)
+            if np.linalg.norm(waypoint - state.eef_pos) < tol:
+                break
+            obs, *_ = env.step(arm.to_action(command, state))
+            steps_used += 1
+
+    return np.linalg.norm(target - obs["robot0_eef_pos"]), steps_used
+
+
+def reachability():
+    env = make_static_demo_env()
+
+    # 传送带方案: 带 0.3m(x) x 0.24m(y), 中心 (-0.15, 0.30), 带面高 0.86
+    # 罐头 z=0.86, 抓取 eef 目标高度 ~0.855
+    belt_center = np.array([-0.15, 0.30])
+    belt_half = np.array([0.15, 0.12])
+    grab_z = 0.855
+
+    # 传送带四角 + 中心 + 进料端最远点
+    points = {
+        "带中心": belt_center,
+        "远端左角": belt_center + [-belt_half[0], belt_half[1]],
+        "远端右角": belt_center + [belt_half[0], belt_half[1]],
+        "近端左角": belt_center + [-belt_half[0], -belt_half[1]],
+        "近端右角": belt_center + [belt_half[0], -belt_half[1]],
+        "进料端(x-)": belt_center + [-belt_half[0], 0],
+        "出料端(x+)": belt_center + [belt_half[0], 0],
+    }
+
+    print(f"{'位置':<14s} {'XY':<16s} {'最终误差(m)':<12s} {'步数':<6s} 结论")
+    all_ok = True
+    for name, xy in points.items():
+        obs = env.reset()
+        target = [xy[0], xy[1], grab_z]
+        err, steps = drive_to(env, obs, target)
+        base = np.array([-0.5, -0.1])
+        dist = np.linalg.norm(xy - base)
+        ok = err < 0.01
+        all_ok &= ok
+        print(f"{name:<14s} ({xy[0]:+.2f},{xy[1]:+.2f})   {err:.4f}        {steps:<6d} "
+              f"{'OK' if ok else 'FAIL'}  (距基座 {dist:.2f}m)")
+    env.close()
+    print("-" * 70)
+    print("全部可达 OK" if all_ok else "存在不可达点, 需调整传送带布置!")
+

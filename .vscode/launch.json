@@ -1,0 +1,41 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "环境自检",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}\\run.py",
+            "args": ["check-env"],
+            "console": "integratedTerminal",
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "name": "基线（无窗口，出视频）",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}\\run.py",
+            "args": ["demo", "--scene", "static", "--episodes", "10", "--no-viewer", "--record"],
+            "console": "integratedTerminal",
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "name": "基线（3D 窗口实时观看）",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}\\run.py",
+            "args": ["demo", "--scene", "static"],
+            "console": "integratedTerminal",
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "name": "策略诊断",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}\\run.py",
+            "args": ["diagnose"],
+            "console": "integratedTerminal",
+            "cwd": "${workspaceFolder}"
+        }
+    ]
+}
