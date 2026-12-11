@@ -3,3 +3,8 @@ __pycache__/
 .torch_dl/
 results/
 .vscode/settings.json
+
+# standalone MuJoCo scene: keep previews, skip the optional 18 MB mesh
+factory_station/meshes/
+!factory_station/results/
+!factory_station/results/*.png
