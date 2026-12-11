@@ -39,6 +39,100 @@
 
 下一阶段将搭建多机械臂工位，增加多类别混合上料、物体识别和分类投放，再接入 PID 与 MPC 开展对照实验。
 
+## 三臂并排分拣线
+
+`envs/xmls/tri_line_arena.xml` + `simulation/tri_line_factory.py` 实现了三臂并排工位：
+
+| 元素 | 位置 | 说明 |
+|---|---|---|
+| 传送带 | 带中心 x=-0.195，带面顶 z=0.86，长 y∈[-1.60, 1.60] | 沿 +y 流向，只做位置驱动，不建真滚动体 |
+| 三台 Panda | 基座 (x=-0.55, y=-0.90 / 0.00 / +0.90) | 面朝 +x，动作 21 维（每臂 7 维 OSC_POSE） |
+| 三个盒子 | (x=+0.16, y=-0.90 / 0.00 / +0.90)，内底顶面 z=0.78 | 与机械臂 1 对 1 绑定 |
+| 三样物品 | cereal 盒 / milk 盒 / can 圆柱 | 1 对 1 绑定到 arm0/arm1/arm2 |
+
+任务判定：物品中心进入对应盒子内区（xy 半径 0.095 m、z∈[0.765, 0.98]）且不在夹爪接触中，即记该物品归位；三件都归位为整场成功。物品掉出带面或越过带尾视为漏抓，冻结后延迟补料。
+
+### 机械臂控制层
+
+```
+controllers/arm_base.py     ArmInterface（接口）+ ArmBase（父类）
+controllers/arm_tasks.py    CerealArm / MilkArm / CanArm（三个子类）
+```
+
+- `ArmInterface` 规定统一能力：`move_to()`、`follow(起点, 经过点, 终点)`、`grasp()`、`release()`、`camera_frame()`、`state()`、`run_task()`。
+- `ArmBase` 实现三台臂完全相同的部分：21 维动作切片（第 i 台占 `[7i, 7i+7)`）、把世界坐标目标点换算成 OSC_POSE 归一化输入、闭环移动、三点线性插值、夹爪开合、取相机图像（自动上下翻正）。
+- 三个子类只改“执行任务不一样”的部分：负责的物品、对应盒子、`GRASP_OFFSET_Z` / `LIFT_HEIGHT` / `DROP_HEIGHT` 等抓放参数。
+- 传送带在动时，抓取段传入的是可调用目标点（`tracking_grasp_pose()`），每一步重新取物品当前位置，因此能追到移动中的物品。
+
+### 运行
+
+```bash
+python run.py tri                 # 三臂各抓一次并验收，打印 PASS/FAIL
+python run.py tri --episodes 2    # 多回合
+python run.py tri-ui              # 打开图形界面（三路相机 + 按钮控制）
+python ui.py --auto               # 界面启动后自动跑一次三臂任务，可直接看结果
+python run.py tri-cameras         # 渲染 cam0/cam1/cam2/top 到 results/view_all.png
+python ui.py --headless           # 不开窗口跑一遍三臂任务
+python scripts/debug_tri_task.py cereal --full   # 单臂过程诊断
+```
+
+界面用法：每台机械臂一个「抓取并放置」按钮；「三臂全自动」依次跑完三台；「暂停/继续传送带」冻结带面；底部状态栏显示三件物品是否归位、漏抓与补料计数。
+
+## 物体识别：单 top 相机 + 模板匹配
+
+只保留一台俯视相机 `top`（`pos="-0.10 0 2.90"`，`fovy=64`，1024×1024 时 2.49 mm/px，带面半视场约 1.27 m），三类物品都用模板匹配定位。
+
+```
+perception/top_view.py         TopView：渲染、像素↔世界坐标互转
+perception/template_matcher.py TemplateMatcher：take_template / locate / locate_all
+```
+
+流程：reset 后先把三臂收到 `PARK_POSE`（`x=-0.74, z=1.34`）让开视野，再从当前帧按真值位置裁下每类物品模板（`ncc` 归一化互相关），之后每帧对整幅图做匹配，取峰值反投影回世界坐标。
+
+输出是键值对，键为物品中心世界坐标，值为类别：
+
+```python
+{"cereal": (np.array([-0.195, -0.83, 0.921]), 0.986), "milk": (...), "can": (...)}
+```
+
+同一份数据两种形态都给了：`locate_all()` 返回上述字典；`locate_all(flat=True)` 返回可直接喂网络的特征向量（每类 3 维坐标 + 1 维可见性 + 1 维匹配分数）。验收脚本 `python scripts/check_perception.py` 会连跑静态 / 输送 60 步 / 输送 120 步三轮，打印每类物品的重投影误差。
+
+## 神经网络控制（行为克隆）
+
+```
+policies/nn_policy.py           MLP + BCPolicy（推理）+ 数据集读写
+scripts/collect_dataset.py      专家示教采集
+scripts/train_bc.py             监督训练
+scripts/run_nn_policy.py        三臂闭环推理
+```
+
+状态 21 维（每臂一份，全部相对量，换工位也不用改）：
+
+| 段 | 含义 |
+|---|---|
+| 0:3 | 末端位置 |
+| 3:7 | 末端四元数 |
+| 7:9 | 夹爪两指开合 |
+| 9:12 | 物品 − 末端 |
+| 12:15 | 盒子 − 末端 |
+| 15:18 | 阶段目标点 − 末端 |
+| 18 | 该物品是否已归位 |
+| 19 | 物品是否在视野内 |
+| 20 | 是否已夹住 |
+
+动作 7 维：末端 3 维位移 + 3 维姿态 + 1 维夹爪（−1 张开 / +1 闭合），与 `run.py tri` 用的 21 维动作逐臂切片对应。
+
+阶段目标点由规则给出（未夹住 → 物品上方 16 cm；已夹住 → 盒子上方 15 cm；已归位 → 盒子），网络只负责把末端送到目标点。夹住判据是「物品被抬离带面且离末端小于 16 cm」，比看夹爪开合更可靠。
+
+```bash
+python scripts/collect_dataset.py --episodes 16      # 专家跑 16 回合, 存 data/bc_dataset.npz
+python scripts/train_bc.py --epochs 200              # 存 data/bc_policy.pt
+python scripts/run_nn_policy.py --episodes 2         # 三臂闭环评测
+python scripts/run_nn_policy.py --perception         # 用模板匹配替代真值坐标
+```
+
+采集时每回合随机平移物品 ±0.2 m、给三臂关节加扰动，专家用 `run_task()` 走完抓放，`arm.trace` 逐步记录 `(状态, 动作)`；训练按回合切分训练集/验证集，夹爪维单独加权 4 倍（开合时刻决定成败）。
+
 ## 项目架构
 
 当前控制流程由场景、仿真、机械臂接口和策略组成。每个控制步中，策略读取观测并生成目标；机械臂接口转换指令；仿真执行动作并返回下一帧观测。
