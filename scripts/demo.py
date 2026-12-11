@@ -54,7 +54,8 @@ def run_episode(env, record=False, on_step=None, *, policy=None, max_steps=500, 
             observe_step(step, before, obs, previous_state, policy.state)
         success = sim.succeeded() or success
         if record and step % 2 == 0:
-            frames.append(obs.images["frontview_image"])
+            # robosuite 相机图像按 OpenGL 约定上下翻转，写视频前先翻正
+            frames.append(obs.images["frontview_image"][::-1])
         if done:
             break
 
@@ -93,7 +94,11 @@ def run_viewer(env, episodes, *, camera, pace, record=False):
                     result += f" (本回合漏抓 {misses})"
                 print(f"回合 {episode + 1}/{episodes}: {result}")
                 if episode < episodes - 1:
-                    input("按回车开始下一回合...")
+                    try:
+                        input("按回车开始下一回合...")
+                    except EOFError:
+                        # stdin 被重定向（脚本 / 后台运行时）没有交互输入，直接继续
+                        print("（当前终端无交互输入，自动开始下一回合）")
 
             print(f"总成功率: {successes}/{episodes}")
             print("窗口保持打开，可拖动旋转或缩放。关闭窗口即退出。")

@@ -3,3 +3,6 @@ __pycache__/
 .torch_dl/
 results/
 .vscode/settings.json
+_upstream/*.zip
+data/*.csv
+perception/templates/*.png

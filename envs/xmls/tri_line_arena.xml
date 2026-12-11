@@ -1,0 +1,105 @@
+<mujoco model="tri_line_arena">
+  <!-- 三臂并排分拣线 (cereal / milk / can → 三个盒子)
+       坐标约定:
+         传送带沿 y 轴延伸 (流向 +y), 带中心 x=-0.195, 带面顶 z=0.86, 长 3.2m
+         三台 Panda 基座在带左侧 x=-0.55, y = -0.9 / 0.0 / +0.9 (面朝 +x)
+         三个开口盒子在带右侧 x=+0.16, y = -0.9 / 0.0 / +0.9, 内底顶面 z=0.78
+       物品由环境以位置驱动方式沿带面输送, 由 controllers/ 下的三台机械臂控制器抓取 -->
+  <asset>
+    <texture builtin="gradient" height="256" rgb1=".9 .9 1." rgb2=".2 .3 .4" type="skybox" width="256"/>
+    <texture file="../textures/light-gray-floor-tile.png" type="2d" name="texplane"/>
+    <material name="floorplane" reflectance="0.01" shininess="0.0" specular="0.0" texrepeat="4 4" texture="texplane" texuniform="true"/>
+    <texture file="../textures/steel-brushed.png" type="cube" name="tex-steel-brushed"/>
+    <material name="alu_frame" reflectance="0.6" shininess="0.7" texrepeat="1 1" texture="tex-steel-brushed"/>
+    <texture file="../textures/light-gray-plaster.png" type="2d" name="tex-light-gray-plaster"/>
+    <material name="walls_mat" reflectance="0.0" shininess="0.1" specular="0.1" texrepeat="3 3" texture="tex-light-gray-plaster" texuniform="true"/>
+    <texture file="../textures/dark-wood.png" type="2d" name="tex-bin"/>
+    <material name="bin_mat" reflectance="0.15" shininess="0.25" specular="0.2" texrepeat="2 2" texture="tex-bin"/>
+  </asset>
+
+  <worldbody>
+    <geom condim="3" group="1" material="floorplane" name="floor" pos="0 0 0" size="4 4 .125" type="plane"/>
+    <geom pos="-2.2 4 1.6" quat="0.7071 0.7071 0 0" size="3 1.6 0.01" type="box" conaffinity="0" contype="0" group="1" name="wall_back_visual" material="walls_mat"/>
+    <geom pos="-2.2 -4 1.6" quat="0.7071 -0.7071 0 0" size="3 1.6 0.01" type="box" conaffinity="0" contype="0" group="1" name="wall_front_visual" material="walls_mat"/>
+    <geom pos="-3.2 0 1.6" quat="0.5 0.5 0.5 0.5" size="4 1.6 0.01" type="box" conaffinity="0" contype="0" group="1" name="wall_left_visual" material="walls_mat"/>
+
+    <!-- ===== 传送带: 长 3.2m (y ∈ [-1.6, 1.6]), 带面顶 z=0.86 ===== -->
+    <body name="conveyor" pos="-0.195 0 0">
+      <geom name="belt_surface" type="box" size="0.12 1.6 0.01" pos="0 0 0.85"
+            rgba="0.16 0.16 0.18 1" friction="0.8 0.005 0.0001" condim="4" group="0"/>
+      <geom name="belt_surface_visual" type="box" size="0.12 1.6 0.01" pos="0 0 0.85"
+            rgba="0.16 0.16 0.18 1" conaffinity="0" contype="0" group="1"/>
+      <geom name="frame_rail_left" type="box" size="0.012 1.62 0.03" pos="-0.13 0 0.815" material="alu_frame" conaffinity="0" contype="0" group="1"/>
+      <geom name="frame_rail_right" type="box" size="0.012 1.62 0.03" pos="0.12 0 0.815" material="alu_frame" conaffinity="0" contype="0" group="1"/>
+      <geom name="belt_guide_left" type="box" size="0.008 1.58 0.012" pos="-0.095 0 0.868" rgba="0.75 0.76 0.78 1" conaffinity="0" contype="0" group="1"/>
+      <geom name="belt_guide_right" type="box" size="0.008 1.58 0.012" pos="0.095 0 0.868" rgba="0.75 0.76 0.78 1" conaffinity="0" contype="0" group="1"/>
+      <geom name="roller_in" type="cylinder" size="0.045 0.11" pos="0 -1.6 0.815" quat="0.7071 0 0.7071 0" rgba="0.3 0.3 0.32 1" conaffinity="0" contype="0" group="1"/>
+      <geom name="roller_out" type="cylinder" size="0.045 0.11" pos="0 1.6 0.815" quat="0.7071 0 0.7071 0" rgba="0.3 0.3 0.32 1" conaffinity="0" contype="0" group="1"/>
+      <geom name="belt_leg1a" type="box" size="0.018 0.018 0.42" pos="-0.1 -1.5 0.41" material="alu_frame" conaffinity="0" contype="0" group="1"/>
+      <geom name="belt_leg1b" type="box" size="0.018 0.018 0.42" pos="0.1 -1.5 0.41" material="alu_frame" conaffinity="0" contype="0" group="1"/>
+      <geom name="belt_leg2a" type="box" size="0.018 0.018 0.42" pos="-0.1 -0.7 0.41" material="alu_frame" conaffinity="0" contype="0" group="1"/>
+      <geom name="belt_leg2b" type="box" size="0.018 0.018 0.42" pos="0.1 -0.7 0.41" material="alu_frame" conaffinity="0" contype="0" group="1"/>
+      <geom name="belt_leg3a" type="box" size="0.018 0.018 0.42" pos="-0.1 0.0 0.41" material="alu_frame" conaffinity="0" contype="0" group="1"/>
+      <geom name="belt_leg3b" type="box" size="0.018 0.018 0.42" pos="0.1 0.0 0.41" material="alu_frame" conaffinity="0" contype="0" group="1"/>
+      <geom name="belt_leg4a" type="box" size="0.018 0.018 0.42" pos="-0.1 0.7 0.41" material="alu_frame" conaffinity="0" contype="0" group="1"/>
+      <geom name="belt_leg4b" type="box" size="0.018 0.018 0.42" pos="0.1 0.7 0.41" material="alu_frame" conaffinity="0" contype="0" group="1"/>
+      <geom name="belt_leg5a" type="box" size="0.018 0.018 0.42" pos="-0.1 1.5 0.41" material="alu_frame" conaffinity="0" contype="0" group="1"/>
+      <geom name="belt_leg5b" type="box" size="0.018 0.018 0.42" pos="0.1 1.5 0.41" material="alu_frame" conaffinity="0" contype="0" group="1"/>
+      <!-- 进料斗 -->
+      <geom name="infeed_chute" type="box" size="0.07 0.02 0.09" pos="0 -1.68 0.95" quat="0.9659 0.2588 0 0" rgba="0.85 0.65 0.1 1" conaffinity="0" contype="0" group="1"/>
+      <geom name="infeed_hopper_left" type="box" size="0.008 0.1 0.07" pos="-0.07 -1.72 1.0" rgba="0.85 0.65 0.1 1" conaffinity="0" contype="0" group="1"/>
+      <geom name="infeed_hopper_right" type="box" size="0.008 0.1 0.07" pos="0.07 -1.72 1.0" rgba="0.85 0.65 0.1 1" conaffinity="0" contype="0" group="1"/>
+      <!-- 出料端回收箱 -->
+      <body name="recycle_bin" pos="0 1.85 0.16">
+        <geom name="rbin_bottom" type="box" size="0.16 0.16 0.01" rgba="0.5 0.45 0.1 1" conaffinity="0" contype="0" group="1"/>
+        <geom name="rbin_wall1" type="box" size="0.16 0.008 0.14" pos="0 0.152 0.14" rgba="0.85 0.65 0.1 1" conaffinity="0" contype="0" group="1"/>
+        <geom name="rbin_wall2" type="box" size="0.16 0.008 0.14" pos="0 -0.152 0.14" rgba="0.85 0.65 0.1 1" conaffinity="0" contype="0" group="1"/>
+        <geom name="rbin_wall3" type="box" size="0.008 0.16 0.14" pos="0.152 0 0.14" rgba="0.85 0.65 0.1 1" conaffinity="0" contype="0" group="1"/>
+        <geom name="rbin_wall4" type="box" size="0.008 0.16 0.14" pos="-0.152 0 0.14" rgba="0.85 0.65 0.1 1" conaffinity="0" contype="0" group="1"/>
+      </body>
+    </body>
+
+    <!-- ===== 三个开口盒子 (内底顶面 z=0.78, 壁高 0.10) ===== -->
+    <body name="bin0" pos="0.16 -0.90 0">
+      <geom name="bin0_floor" type="box" size="0.11 0.11 0.008" pos="0 0 0.772" material="bin_mat" friction="1.0 0.005 0.0001" condim="3" group="0"/>
+      <geom name="bin0_floor_visual" type="box" size="0.11 0.11 0.008" pos="0 0 0.772" material="bin_mat" conaffinity="0" contype="0" group="1"/>
+      <geom name="bin0_wall_xp" type="box" size="0.008 0.11 0.05" pos="0.118 0 0.83" material="bin_mat" conaffinity="0" contype="0" group="1"/>
+      <geom name="bin0_wall_xn" type="box" size="0.008 0.11 0.05" pos="-0.118 0 0.83" material="bin_mat" conaffinity="0" contype="0" group="1"/>
+      <geom name="bin0_wall_yp" type="box" size="0.11 0.008 0.05" pos="0 0.118 0.83" material="bin_mat" conaffinity="0" contype="0" group="1"/>
+      <geom name="bin0_wall_yn" type="box" size="0.11 0.008 0.05" pos="0 -0.118 0.83" material="bin_mat" conaffinity="0" contype="0" group="1"/>
+      <geom name="bin0_leg1" type="cylinder" size="0.012 0.382" pos="0.08 0.08 0.382" material="alu_frame" conaffinity="0" contype="0" group="1"/>
+      <geom name="bin0_leg2" type="cylinder" size="0.012 0.382" pos="0.08 -0.08 0.382" material="alu_frame" conaffinity="0" contype="0" group="1"/>
+      <geom name="bin0_leg3" type="cylinder" size="0.012 0.382" pos="-0.08 0.08 0.382" material="alu_frame" conaffinity="0" contype="0" group="1"/>
+      <geom name="bin0_leg4" type="cylinder" size="0.012 0.382" pos="-0.08 -0.08 0.382" material="alu_frame" conaffinity="0" contype="0" group="1"/>
+    </body>
+
+    <body name="bin1" pos="0.16 0.00 0">
+      <geom name="bin1_floor" type="box" size="0.11 0.11 0.008" pos="0 0 0.772" material="bin_mat" friction="1.0 0.005 0.0001" condim="3" group="0"/>
+      <geom name="bin1_floor_visual" type="box" size="0.11 0.11 0.008" pos="0 0 0.772" material="bin_mat" conaffinity="0" contype="0" group="1"/>
+      <geom name="bin1_wall_xp" type="box" size="0.008 0.11 0.05" pos="0.118 0 0.83" material="bin_mat" conaffinity="0" contype="0" group="1"/>
+      <geom name="bin1_wall_xn" type="box" size="0.008 0.11 0.05" pos="-0.118 0 0.83" material="bin_mat" conaffinity="0" contype="0" group="1"/>
+      <geom name="bin1_wall_yp" type="box" size="0.11 0.008 0.05" pos="0 0.118 0.83" material="bin_mat" conaffinity="0" contype="0" group="1"/>
+      <geom name="bin1_wall_yn" type="box" size="0.11 0.008 0.05" pos="0 -0.118 0.83" material="bin_mat" conaffinity="0" contype="0" group="1"/>
+      <geom name="bin1_leg1" type="cylinder" size="0.012 0.382" pos="0.08 0.08 0.382" material="alu_frame" conaffinity="0" contype="0" group="1"/>
+      <geom name="bin1_leg2" type="cylinder" size="0.012 0.382" pos="0.08 -0.08 0.382" material="alu_frame" conaffinity="0" contype="0" group="1"/>
+      <geom name="bin1_leg3" type="cylinder" size="0.012 0.382" pos="-0.08 0.08 0.382" material="alu_frame" conaffinity="0" contype="0" group="1"/>
+      <geom name="bin1_leg4" type="cylinder" size="0.012 0.382" pos="-0.08 -0.08 0.382" material="alu_frame" conaffinity="0" contype="0" group="1"/>
+    </body>
+
+    <body name="bin2" pos="0.16 0.90 0">
+      <geom name="bin2_floor" type="box" size="0.11 0.11 0.008" pos="0 0 0.772" material="bin_mat" friction="1.0 0.005 0.0001" condim="3" group="0"/>
+      <geom name="bin2_floor_visual" type="box" size="0.11 0.11 0.008" pos="0 0 0.772" material="bin_mat" conaffinity="0" contype="0" group="1"/>
+      <geom name="bin2_wall_xp" type="box" size="0.008 0.11 0.05" pos="0.118 0 0.83" material="bin_mat" conaffinity="0" contype="0" group="1"/>
+      <geom name="bin2_wall_xn" type="box" size="0.008 0.11 0.05" pos="-0.118 0 0.83" material="bin_mat" conaffinity="0" contype="0" group="1"/>
+      <geom name="bin2_wall_yp" type="box" size="0.11 0.008 0.05" pos="0 0.118 0.83" material="bin_mat" conaffinity="0" contype="0" group="1"/>
+      <geom name="bin2_wall_yn" type="box" size="0.11 0.008 0.05" pos="0 -0.118 0.83" material="bin_mat" conaffinity="0" contype="0" group="1"/>
+      <geom name="bin2_leg1" type="cylinder" size="0.012 0.382" pos="0.08 0.08 0.382" material="alu_frame" conaffinity="0" contype="0" group="1"/>
+      <geom name="bin2_leg2" type="cylinder" size="0.012 0.382" pos="0.08 -0.08 0.382" material="alu_frame" conaffinity="0" contype="0" group="1"/>
+      <geom name="bin2_leg3" type="cylinder" size="0.012 0.382" pos="-0.08 0.08 0.382" material="alu_frame" conaffinity="0" contype="0" group="1"/>
+      <geom name="bin2_leg4" type="cylinder" size="0.012 0.382" pos="-0.08 -0.08 0.382" material="alu_frame" conaffinity="0" contype="0" group="1"/>
+    </body>
+
+    <!-- ===== 相机: 只留一台俯视总览, 用于模板匹配识别三样物品 ===== -->
+    <camera name="top" pos="-0.10 0 2.90" xyaxes="1 0 0 0 1 0" fovy="64"/>
+  </worldbody>
+</mujoco>
