@@ -8,3 +8,4 @@ results/
 factory_station/meshes/
 !factory_station/results/
 !factory_station/results/*.png
+factory_station/viewer_log.txt

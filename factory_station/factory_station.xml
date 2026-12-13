@@ -7,8 +7,8 @@
     <quality shadowsize="4096"/>
   </visual>
   <asset>
-    <texture name="floor_tex" type="2d" file="textures/light-gray-floor-tile.png"/>
-    <texture name="wall_tex" type="2d" file="textures/light-gray-plaster.png"/>
+    <texture name="floor_tex" type="2d" file="../envs/textures/light-gray-floor-tile.png"/>
+    <texture name="wall_tex" type="2d" file="../envs/textures/light-gray-plaster.png"/>
     <texture name="sky" type="skybox" builtin="gradient" rgb1="0.82 0.86 0.92" rgb2="0.45 0.50 0.58" width="512" height="3072"/>
     <material name="floor" texture="floor_tex" texrepeat="7 6" texuniform="true" reflectance="0.12"/>
     <material name="wall" texture="wall_tex" texrepeat="5 3" texuniform="true"/>

@@ -25,6 +25,10 @@ def main():
     commands.add_parser("diagnose", help="诊断静态分拣策略")
     commands.add_parser("reachability", help="检查静态任务的候选位置可达性")
     commands.add_parser("check-env", help="检查仿真依赖和离屏渲染")
+
+    station = commands.add_parser("station", help="打开工厂工位场景（纯 MuJoCo，无机器人）")
+    station.add_argument("--camera", default="overview",
+                         help="起始机位: front / side / top / overview")
     args = parser.parse_args()
 
     if args.command == "demo":
@@ -48,6 +52,10 @@ def main():
         from scripts.diagnostics import reachability
 
         reachability()
+    elif args.command == "station":
+        from scripts.station import view
+
+        view(camera=args.camera)
     else:
         from scripts.diagnostics import check_env
 

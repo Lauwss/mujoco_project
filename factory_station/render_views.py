@@ -1,23 +1,27 @@
 # -*- coding: utf-8 -*-
-"""把场景渲染成四张预览图，输出到 results/
+"""把工厂工位场景渲染成四张预览图，输出到 results/
 
 用法:
     python render_views.py
 """
-import os
+
+import sys
+from pathlib import Path
 
 import imageio
 import mujoco
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-XML = os.path.join(HERE, "factory_station.xml")
-OUT_DIR = os.path.join(HERE, "results")
-VIEWS = ("front", "side", "top", "overview")
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+
+from envs.station_scene import STATION_XML, VIEWS, load_model  # noqa: E402
+
+OUT_DIR = HERE / "results"
 
 
 def main():
-    os.makedirs(OUT_DIR, exist_ok=True)
-    model = mujoco.MjModel.from_xml_path(XML)
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    model = load_model(STATION_XML)
     data = mujoco.MjData(model)
     mujoco.mj_forward(model, data)
     print(f"compile OK: nbody={model.nbody} ngeom={model.ngeom} ncam={model.ncam} ntex={model.ntex}")
@@ -25,7 +29,7 @@ def main():
     renderer = mujoco.Renderer(model, 960, 1280)   # 高 960 x 宽 1280
     for cam in VIEWS:
         renderer.update_scene(data, camera=cam)
-        path = os.path.join(OUT_DIR, f"{cam}.png")
+        path = OUT_DIR / f"{cam}.png"
         imageio.imwrite(path, renderer.render())
         print("saved", path)
     renderer.close()

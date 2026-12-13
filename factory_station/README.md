@@ -1,56 +1,41 @@
-# 工厂上料/分拣工位场景（MuJoCo，独立版）
+# 工厂上料/分拣工位场景（MuJoCo）
 
-一个自包含的 MuJoCo 工厂场景：中间一条长传送带，左侧倾斜滑轨进料、右侧末端下方出料篮，
+项目里的静态工位场景：中间一条长传送带，左侧倾斜滑轨进料、右侧末端下方出料篮，
 传送带一侧并排三张分拣桌（桌上有分类置物盒），背后是展示用货架，两侧墙面、地面贴图，
 带 4 个预置相机（front / side / top / overview）。
 
-> 文件夹内所有路径都是相对的，**整个文件夹可以随便拷贝/移动**，双击 `run_view.cmd` 即可打开。
+> 场景的尺寸参数与生成逻辑在项目里的 [`envs/station_scene.py`](../envs/station_scene.py)，
+> 贴图复用 [`envs/textures/`](../envs/textures/)，本文件夹只保留启动器和预览图。
+> 打开方式：项目根目录 `python run.py station`，或双击本文件夹的 `打开工厂场景.vbs`。
 
 ## 快速开始
 
 | 操作 | 方式 |
 |---|---|
-| 打开 3D 窗口 | 双击 `run_view.cmd`（或 `python view_scene.py`） |
+| 打开 3D 窗口 | 项目根目录 `python run.py station [--camera front]`；或双击 `打开工厂场景.vbs` |
 | 重新渲染 4 张预览图 | 双击 `run_render.cmd`（输出到 `results/`） |
 | 改尺寸后重新生成场景 | 双击 `run_build.cmd`（重新生成 `factory_station.xml`） |
 
-3D 窗口操作：**左键拖动**旋转、**滚轮**缩放、**右键拖动**平移；
-左侧面板往下滚的 **Camera** 下拉可切 `front / side / top / overview`；关窗口退出。
+3D 窗口操作：**左键拖动**旋转、**滚轮**缩放、**右键拖动**平移，打开即可拖；
+左侧面板往下滚的 **Camera** 下拉可切 `front / side / top / overview`，切回 **Free** 继续自由拖动；关窗口退出。
 
-## 命令行打开（复制即用）
+> 窗口默认是**自由视角**（不是模型里的固定相机）。固定相机模式下 MuJoCo 的鼠标拖拽是失效的，
+> 所以启动时把预置机位换算成自由相机的参数，画面和预置机位一模一样，但鼠标立刻可用。
 
-先进入场景文件夹：
+## 命令行打开（可选）
+
+项目根目录（和 `run.py` 同级）：
 
 ```bat
-cd /d C:\Users\A\Desktop\mujoco\factory_station
+python run.py station                 # 以 overview 机位起步
+python run.py station --camera side   # front / side / top / overview
 ```
 
-打开 3D 窗口（默认使用模型里的 `overview` 相机）：
+本文件夹内（脚本按自身位置找 XML，不需要 `cd`）：
 
 ```bat
-python view_scene.py
-```
-
-指定相机视角（`front` / `side` / `top` / `overview`）：
-
-```bat
-python view_scene.py front
-python view_scene.py side
-python view_scene.py top
-python view_scene.py overview
-```
-
-如果 `python` 不在 PATH（或没有装 mujoco），直接用项目自带的环境：
-
-```bat
-"..\mujoco_project\miniconda3\envs\mujoco\python.exe" view_scene.py
-"..\mujoco_project\miniconda3\envs\mujoco\python.exe" view_scene.py side
-```
-
-不切换目录、用绝对路径直接开（`view_scene.py` 内部按脚本位置找 XML，跟 cwd 无关）：
-
-```bat
-python "C:\Users\A\Desktop\mujoco\factory_station\view_scene.py"
+python view_scene.py            # 以 overview 机位起步
+python view_scene.py side       # 以 front / side / top / overview 任一机位起步
 ```
 
 重新渲染 4 张预览图 / 重新生成场景：
@@ -60,33 +45,38 @@ python render_views.py
 python build_scene.py
 ```
 
-> 窗口打开后想自由旋转：左侧面板 **Camera → Free**，然后左键拖动旋转、滚轮缩放、右键平移；
-> 关掉窗口程序即退出。
-
 ## 依赖
 
 - Python 3.10+
 - `pip install mujoco numpy imageio`
 
-启动器会优先用 PATH 里的 python；如果没有，会尝试用旁边的项目环境
-`..\mujoco_project\miniconda3\envs\mujoco\python.exe`。两者都没有时会提示安装方法。
+`run_view.cmd` / `run_render.cmd` / `run_build.cmd` 会依次尝试：
+
+1. PATH 里的 `python`（能 `import mujoco` 才算数）；
+2. 旁边的便携环境 `..\mujoco_project\miniconda3\envs\mujoco\python.exe`（本仓库没有这个目录时会跳过）；
+3. `C:\Program Files\Python\Python313\python.exe` 等系统 Python。
+
+都没有时会提示安装方法。`打开工厂场景.vbs` 直接用 `pythonw.exe` 启动，出错信息写到同目录的 `viewer_log.txt`。
+
 
 ## 目录结构
 
 ```
 factory_station/
-├── factory_station.xml    # 场景本体（MJCF，可直接用 MuJoCo 打开）
-├── build_scene.py         # 生成器：顶部 6 个尺寸字典 = 全部可调参数
-├── view_scene.py          # 打开 3D 窗口
+├── factory_station.xml    # 场景本体（MJCF，可直接用 MuJoCo 打开；由 envs/station_scene.py 生成）
+├── build_scene.py         # 薄封装：调用 envs/station_scene.py 重新生成 XML
+├── view_scene.py          # 薄封装：调用 scripts/station.py 打开 3D 窗口
 ├── render_views.py        # 渲染 front/side/top/overview 预览图
-├── run_view.cmd           # 双击打开 3D 窗口
+├── 打开工厂场景.vbs       # 双击打开 3D 窗口（不弹命令行；出错写 viewer_log.txt）
+├── run_view.cmd           # 双击打开 3D 窗口（带命令行窗口）
 ├── run_render.cmd         # 双击渲染预览图
 ├── run_build.cmd          # 双击重新生成 XML
+├── viewer_log.txt         # 启动信息 / 报错信息（每次打开时重写）
 ├── meshes/                # 传送带真实网格 conveyor_a08.obj（NVIDIA Isaac Sim 资产）
-├── textures/              # 地面 / 墙面贴图（XML 相对引用）
-├── results/               # 预览图输出
-└── README.md
+└── results/               # 预览图输出
 ```
+
+贴图不再放在本文件夹，统一用项目里的 `envs/textures/`（XML 里写 `../envs/textures/...`）。
 
 ## 场景规格
 
@@ -107,13 +97,14 @@ factory_station/
 
 ## 调整尺寸
 
-打开 `build_scene.py`，顶部这几个字典就是全部参数，改完跑 `run_build.cmd`：
+打开项目里的 [`envs/station_scene.py`](../envs/station_scene.py)，顶部这几个字典就是全部参数，
+改完双击 `run_build.cmd`（等价于项目根目录 `python -m envs.station_scene`）：
 
 ```python
-BELT   = dict(x0=-3.20, x1=3.20, width=0.60, top=0.85, thick=0.02)
-CHUTE  = dict(top_x=-4.19, top_z=1.42, angle_deg=30.0, length=1.12, width=0.44)
+BELT   = dict(x0=-2.80, x1=3.20, width=0.60, top=0.85, thick=0.02)
+CHUTE  = dict(top_x=-3.79, top_z=1.42, angle_deg=30.0, length=1.12, width=0.44)
 BASKET = dict(pos=(3.58, 0.0), size=(0.46, 0.38), height=0.34, wall=0.015)
-TABLES = dict(y=0.64, xs=(-2.20, 0.0, 2.20), w=0.72, d=0.56, h=0.75, top_th=0.035)
+TABLES = dict(y=0.64, xs=(-1.00, 0.92, 2.84), w=0.72, d=0.56, h=0.75, top_th=0.035)
 SHELF  = dict(y=-2.05, x0=-3.20, width=6.40, depth=0.38, height=1.85, tiers=(0.35, 0.95, 1.55))
 ROOM   = dict(x=5.30, y=2.60, wall_h=3.20)
 ```
@@ -129,10 +120,11 @@ ROOM   = dict(x=5.30, y=2.60, wall_h=3.20)
   （x×2.207、y×0.522、z×0.729，y 方向压缩会让滚筒略扁）。
 - **许可**：该资产在 NVIDIA 资产库中未标注明确许可（SimScene 返回 `license: unknown`），
   仅作本地演示；对外发布前请自行确认授权。
-- **开关**：`build_scene.py` 顶部 `USE_REAL_MESH`，**当前为 `False`（默认程序化传送带）**；
+- **开关**：`envs/station_scene.py` 里的 `USE_REAL_MESH`，**当前为 `False`（默认程序化传送带）**；
   改成 `True` 即切换成真实网格；若删掉 `meshes/conveyor_a08.obj`，会自动回退程序化版本。
 ## 说明
 
 - 当前是**静态场景**（无自由关节、无机器人）：传送带、桌子、货架都是固定几何，方便后续加机器人/工件时直接复用。
-- 贴图通过 XML 相对路径 `textures/` 引用，移动文件夹后仍可正常加载。
-- MuJoCo 被动 viewer 启动时会自动对准模型，`view_scene.py` 已等 2 秒后再设置视角；想换视角用 Camera 下拉或鼠标操作。
+- 贴图通过 XML 相对路径 `../envs/textures/` 引用，跟场景共用项目的那一套贴图。
+- 尺寸参数和生成逻辑在 `envs/station_scene.py`，`run.py station`、`factory_station/view_scene.py` 共用同一份实现。
+- MuJoCo 被动 viewer 启动时会自动对准模型，`scripts/station.py` 在启动后 1.5 秒内持续压住起始机位，之后完全交给鼠标。
