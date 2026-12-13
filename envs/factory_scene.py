@@ -9,6 +9,7 @@ from robosuite.models.tasks import ManipulationTask
 
 
 XML_PATH = Path(__file__).resolve().parent / "xmls" / "factory_line_arena.xml"
+STATION_XML_PATH = Path(__file__).resolve().parent / "xmls" / "factory_station.xml"
 
 
 class FactoryBinsArena(Arena):
@@ -48,3 +49,17 @@ def load_factory_model(env):
         mujoco_objects=env.objects,
     )
     env._get_placement_initializer()
+
+
+class FactoryStationArena(Arena):
+    """Load the static station layout used as the multi-arm reference scene.
+
+    The scene has a 6.0 m conveyor, an infeed chute, an outlet basket, three
+    sorting tables and a background shelf, and ships its own cameras
+    (front / side / top / overview). It contains no robot and no object, so it
+    is assembled as an arena only; the single-arm task keeps using
+    FactoryBinsArena above.
+    """
+
+    def __init__(self):
+        super().__init__(str(STATION_XML_PATH))

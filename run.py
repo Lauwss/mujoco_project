@@ -15,10 +15,11 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
 
     demo = commands.add_parser("demo", help="运行分拣演示")
-    demo.add_argument("--scene", choices=("factory", "static"), default="factory")
+    demo.add_argument("--scene", choices=("factory", "static", "station"), default="factory",
+                      help="factory=流水线原型, static=静态分拣, station=工位场景（无机器人）")
     demo.add_argument("--episodes", type=positive_int, default=1)
     demo.add_argument("--belt-speed", type=float, default=None, help="工厂传送带速度，单位 m/s")
-    demo.add_argument("--no-viewer", action="store_true", help="无窗口运行")
+    demo.add_argument("--no-viewer", action="store_true", help="无窗口运行（station 场景改为渲染预览图）")
     demo.add_argument("--record", action="store_true", help="录制最后一回合")
 
     commands.add_parser("verify", help="验收工厂传送带")
@@ -28,8 +29,10 @@ def main():
     args = parser.parse_args()
 
     if args.command == "demo":
-        if args.scene == "static" and args.belt_speed is not None:
+        if args.scene != "factory" and args.belt_speed is not None:
             parser.error("--belt-speed 只适用于工厂场景")
+        if args.scene == "station" and args.record:
+            parser.error("--record 只适用于分拣演示")
         from scripts.demo import run_demo
 
         run_demo(
