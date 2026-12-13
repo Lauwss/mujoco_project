@@ -4,6 +4,9 @@ from dataclasses import dataclass
 import math
 
 
+BENCHMARK_BELT_SPEEDS = (0.02, 0.05, 0.10)
+
+
 @dataclass(frozen=True)
 class FactoryConfig:
     robot: str = "Panda"

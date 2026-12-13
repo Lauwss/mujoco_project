@@ -1,0 +1,485 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Panda 三维轨迹回放</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --page: #eef3f6;
+    --panel: #fff;
+    --ink: #142735;
+    --muted: #49616f;
+    --rule: #cdd9df;
+    --goal: #a14818;
+    --command: #3554b5;
+    --actual: #007565;
+    --object: #80509b;
+    --axis-x: #ad3048;
+    --axis-y: #327044;
+    --axis-z: #235d97;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --page: #101b23;
+      --panel: #172832;
+      --ink: #edf4f6;
+      --muted: #b3c6cf;
+      --rule: #3b505b;
+      --goal: #ffac73;
+      --command: #aabbff;
+      --actual: #65dcca;
+      --object: #e1b1fc;
+      --axis-x: #ff8b9c;
+      --axis-y: #a2dd99;
+      --axis-z: #8ec9ff;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.5 system-ui, sans-serif; }
+  main { width: min(100%, 1320px); margin: auto; padding: clamp(14px, 3vw, 32px); }
+  header { margin-bottom: 16px; }
+  h1 { margin: 0 0 3px; font-size: clamp(23px, 4vw, 32px); letter-spacing: -.025em; }
+  p { margin: 0; }
+  .muted { color: var(--muted); }
+  .panel { background: var(--panel); border: 1px solid var(--rule); border-radius: 12px; padding: clamp(12px, 2.4vw, 20px); }
+  .workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(330px, 34%); gap: 16px; align-items: start; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-bottom: 13px; }
+  .toolbar label { display: flex; align-items: center; gap: 5px; min-width: 0; }
+  .toolbar [hidden] { display: none; }
+  select, button { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--rule); border-radius: 6px; padding: 4px 8px; }
+  select { min-width: 0; max-width: 100%; }
+  button:not(:disabled), select { cursor: pointer; }
+  button:focus-visible, select:focus-visible, input:focus-visible, canvas:focus-visible { outline: 2px solid var(--command); outline-offset: 2px; }
+  .cursor { display: grid; gap: 4px; }
+  .transport { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: center; gap: 7px; }
+  .transport input { width: 100%; min-width: 0; accent-color: var(--command); }
+  output { font-weight: 600; font-variant-numeric: tabular-nums; }
+  canvas { width: 100%; height: clamp(320px, 64vh, 540px); display: block; cursor: grab; touch-action: none; }
+  canvas:active { cursor: grabbing; }
+  .viewport { margin: 13px 0 9px; border: 1px solid var(--rule); border-radius: 8px; }
+  .camera-controls { padding: 8px 10px 0; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+  .camera-controls p { margin-left: auto; }
+  .legend { display: flex; gap: 6px 14px; flex-wrap: wrap; }
+  .legend span { color: var(--muted); display: inline-flex; gap: 5px; align-items: center; }
+  .legend span::before { content: ""; width: 17px; border-top: 2px solid var(--series); }
+  .legend .dashed::before { border-top-style: dashed; }
+  .legend .dotted::before { border-top-style: dotted; }
+  .legend .faded::before { opacity: .23; }
+  .details { display: grid; gap: 14px; }
+  .run-summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; }
+  .metric-label { color: var(--muted); }
+  .metric-value { display: block; font-size: 22px; line-height: 1.2; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .run-time { text-align: right; }
+  #run-result[data-success="true"] { color: var(--actual); }
+  #run-result[data-success="false"] { color: var(--axis-x); }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { padding: 6px 4px; text-align: right; }
+  th:first-child { text-align: left; }
+  thead th { color: var(--axis, var(--muted)); font-weight: 600; border-bottom: 1px solid var(--rule); }
+  tbody tr { color: var(--series); }
+  tbody th { font-weight: 600; }
+  td { white-space: nowrap; }
+  .phase { display: grid; gap: 2px; border-top: 1px solid var(--rule); padding-top: 12px; }
+  .error-card { padding: 10px 12px; border: 1px solid var(--rule); border-left: 3px solid var(--goal); border-radius: 6px; background: var(--page); }
+  .error-card .metric-value { font-size: 30px; }
+  #tracking-error[data-threshold="above"] { color: var(--axis-x); }
+  #tracking-error[data-threshold="within"] { color: var(--actual); }
+  @media (max-width: 820px) {
+    .workspace { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  }
+  @media (max-width: 570px) {
+    .camera-controls p { margin-left: 0; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>Panda 三维轨迹回放</h1><p id="summary" class="muted"></p></header>
+  <div class="workspace">
+    <section class="panel" aria-label="轨迹回放">
+      <div class="toolbar">
+        <label id="run-field">策略 <select id="run"></select></label>
+        <label>跳到 <select id="event"><option value="">选择事件</option></select></label>
+      </div>
+      <div class="cursor">
+        <output id="step-label" for="step" aria-live="polite"></output>
+        <div class="transport">
+          <button id="play" type="button">播放</button>
+          <button id="prev" type="button" aria-label="上一个控制步">←</button>
+          <input id="step" type="range" min="1" value="1" aria-label="控制步">
+          <button id="next" type="button" aria-label="下一个控制步">→</button>
+        </div>
+      </div>
+      <div class="viewport">
+        <div class="camera-controls">
+          <button id="zoom-out" type="button" aria-label="缩小视图">−</button>
+          <button id="zoom-in" type="button" aria-label="放大视图">+</button>
+          <button id="reset-view" type="button">重置视角</button>
+          <p id="orbit-help" class="muted">拖动旋转 · 滚轮缩放</p>
+        </div>
+        <canvas id="chart" tabindex="0" role="img" aria-label="三维 XYZ 轨迹。方向键可旋转，加号和减号可缩放。"
+          aria-describedby="orbit-help"></canvas>
+      </div>
+      <div class="legend muted">
+        <span class="dashed" style="--series:var(--goal)">任务目标</span>
+        <span class="dotted" style="--series:var(--command)">位置指令</span>
+        <span style="--series:var(--actual)">实际末端（空心步初、实心步末）</span>
+        <span style="--series:var(--object)">物体中心</span>
+        <span class="faded" style="--series:var(--actual)">未播放的末端路径</span>
+      </div>
+    </section>
+    <aside class="panel details" aria-label="控制步数据">
+      <div class="run-summary" aria-live="polite">
+        <div>
+          <p class="metric-label">回合结果</p>
+          <p id="run-result" class="metric-value"></p>
+          <p id="run-reason" class="muted"></p>
+        </div>
+        <div class="run-time">
+          <p class="metric-label">仿真总用时</p>
+          <p id="run-time" class="metric-value"></p>
+          <p id="run-steps" class="muted"></p>
+        </div>
+      </div>
+      <table aria-label="选中控制步的世界坐标，单位为毫米">
+        <thead>
+          <tr>
+            <th scope="col">位置 (mm)</th>
+            <th scope="col" style="--axis:var(--axis-x)">X</th>
+            <th scope="col" style="--axis:var(--axis-y)">Y</th>
+            <th scope="col" style="--axis:var(--axis-z)">Z</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr style="--series:var(--goal)"><th scope="row">任务目标</th><td></td><td></td><td></td></tr>
+          <tr style="--series:var(--actual)"><th scope="row">步初末端 ○</th><td></td><td></td><td></td></tr>
+          <tr style="--series:var(--actual)"><th scope="row">步末末端 ●</th><td></td><td></td><td></td></tr>
+          <tr style="--series:var(--object)"><th scope="row">物体中心（步初）</th><td></td><td></td><td></td></tr>
+        </tbody>
+      </table>
+      <div class="phase">
+        <p class="metric-label">当前阶段</p>
+        <strong id="phase-name"></strong>
+        <p id="phase-time" class="muted"></p>
+        <p id="phase-transition" class="muted"></p>
+      </div>
+      <div class="error-card">
+        <p class="metric-label">步初任务误差</p>
+        <p id="tracking-error" class="metric-value" title="步初末端位置与任务目标之间的三维距离"></p>
+        <p id="grasp-threshold" class="muted" hidden></p>
+      </div>
+    </aside>
+  </div>
+</main>
+<script id="trace-data" type="application/json">__TRACE_DATA__</script>
+<script>
+  "use strict";
+  const data = JSON.parse(document.getElementById("trace-data").textContent);
+  const element = id => document.getElementById(id);
+  const phases = {HOVER:"悬停", DESCEND:"下降", TRACK:"追踪", GRASP:"闭爪", LIFT:"抬起",
+    MOVE:"搬运", PLACE:"放下", RELEASE:"松爪", DONE:"结束"};
+  const phaseActivities = {HOVER:"移至罐头上方", DESCEND:"下降至抓取位置", TRACK:"追踪罐头中心",
+    GRASP:"闭合夹爪抓取罐头", LIFT:"抬起罐头", MOVE:"搬运至目标料箱上方", PLACE:"下放至投放位置",
+    RELEASE:"松开夹爪投放罐头", DONE:"结束"};
+  const reasons = {target_reached:"到达目标", timeout:"该阶段超时", awaiting_feed:"等待补料",
+    grasp_window_elapsed:"闭爪窗口结束", release_window_elapsed:"松爪窗口结束"};
+  const policyNames = {baseline:"原策略", "baseline-pid":"原策略 + PID",
+    "direct-track":"直接追踪", "direct-track-pid":"直接追踪 + PID"};
+  const positionCells = Array.from(document.querySelectorAll("tbody td"));
+  const canvas = element("chart");
+  const context = canvas.getContext("2d");
+  const slider = element("step");
+  const distance = sample => Math.hypot(...sample.goal.map((value, index) => value - sample.before[index]));
+  const formatInterval = (start, end) => `${start.toFixed(2)}–${end.toFixed(2)} s`;
+  const defaultView = {yaw: -0.75, pitch: 0.43, zoom: 1};
+  let view = {...defaultView};
+  let orbit = null;
+  let selectedRun = 0;
+  let index = 0;
+  let timer = null;
+
+  element("summary").textContent = [
+    data.scene === "factory" ? "工厂场景" : "静态场景",
+    data.runs.length === 1 ? (policyNames[data.runs[0].name] ?? data.runs[0].name) : null,
+    data.beltSpeed === null ? null : `带速 ${data.beltSpeed.toFixed(2)} m/s`,
+    `${data.hz} Hz`, `初始种子 ${data.seed}`,
+  ].filter(Boolean).join(" · ");
+  data.runs.forEach((run, number) => {
+    element("run").add(new Option(policyNames[run.name] ?? run.name, number));
+  });
+  element("run-field").hidden = data.runs.length === 1;
+
+  const allPositions = data.runs.flatMap(run => run.steps.flatMap(step =>
+    [step.goal, step.command, step.before, step.after, step.object].filter(Boolean)));
+  const limits = [0, 1, 2].map(axis => {
+    const values = allPositions.map(position => position[axis]);
+    return [Math.min(...values), Math.max(...values)];
+  });
+  const xySpan = Math.max(...limits.slice(0, 2).map(([low, high]) => high - low));
+  const gridSteps = [xySpan > 1000 ? 250 : 100, xySpan > 1000 ? 250 : 100, 100];
+  const bounds = limits.map(([low, high], axis) => {
+    const spacing = gridSteps[axis];
+    const min = Math.floor(low / spacing) * spacing;
+    return [min, Math.max(min + spacing, Math.ceil(high / spacing) * spacing)];
+  });
+  const [boxX, boxY, boxZ] = bounds;
+  const boxCorners = boxX.flatMap(x => boxY.flatMap(y => boxZ.map(z => [x, y, z])));
+
+  function drawChart() {
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    if (!width || !height) return;
+    const ratio = window.devicePixelRatio || 1;
+    if (canvas.width !== Math.round(width * ratio) || canvas.height !== Math.round(height * ratio)) {
+      canvas.width = Math.round(width * ratio);
+      canvas.height = Math.round(height * ratio);
+    }
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    context.clearRect(0, 0, width, height);
+    const style = getComputedStyle(document.documentElement);
+    const color = name => style.getPropertyValue("--" + name).trim();
+    const cosYaw = Math.cos(view.yaw), sinYaw = Math.sin(view.yaw);
+    const cosPitch = Math.cos(view.pitch), sinPitch = Math.sin(view.pitch);
+    function rotate([x, y, z]) {
+      const forward = -sinYaw * x + cosYaw * y;
+      return [cosYaw * x + sinYaw * y, cosPitch * z - sinPitch * forward];
+    }
+    const corners = boxCorners.map(rotate);
+    const horizontal = corners.map(point => point[0]), vertical = corners.map(point => point[1]);
+    const left = Math.min(...horizontal), bottom = Math.min(...vertical);
+    const spanX = Math.max(...horizontal) - left, spanY = Math.max(...vertical) - bottom;
+    const scale = Math.min((width - 74) / spanX, (height - 76) / spanY) * view.zoom;
+    function project(position) {
+      const [x, y] = rotate(position);
+      return [width / 2 + (x - left - spanX / 2) * scale, height / 2 - (y - bottom - spanY / 2) * scale];
+    }
+    function stroke(positions, tone, {width = 1, dash = [], alpha = 1} = {}) {
+      context.save();
+      context.strokeStyle = color(tone);
+      context.lineWidth = width;
+      context.globalAlpha = alpha;
+      context.setLineDash(dash);
+      context.beginPath();
+      let connected = false;
+      for (const position of positions) {
+        if (!position) {
+          connected = false;
+          continue;
+        }
+        const [x, y] = project(position);
+        if (connected) context.lineTo(x, y);
+        else context.moveTo(x, y);
+        connected = true;
+      }
+      context.stroke();
+      context.restore();
+    }
+    function label(text, position, dx = 0, dy = 0, align = "center") {
+      const [x, y] = project(position);
+      context.textAlign = align;
+      context.fillText(text, x + dx, y + dy);
+    }
+    function marker(position, tone, shape) {
+      if (!position) return;
+      const [x, y] = project(position);
+      context.beginPath();
+      if (shape === "diamond") {
+        context.moveTo(x, y - 8);
+        context.lineTo(x + 8, y);
+        context.lineTo(x, y + 8);
+        context.lineTo(x - 8, y);
+        context.closePath();
+      } else if (shape === "square") {
+        context.rect(x - 4, y - 4, 8, 8);
+      } else {
+        const radius = {ring: 10, outline: 6, dot: 4}[shape];
+        context.arc(x, y, radius, 0, 2 * Math.PI);
+      }
+      context.lineWidth = 1.8;
+      context.strokeStyle = color(tone);
+      if (shape === "dot") {
+        context.fillStyle = color(tone);
+        context.fill();
+        context.strokeStyle = color("panel");
+      }
+      context.stroke();
+    }
+
+    const [minX, maxX] = boxX, [minY, maxY] = boxY, [minZ, maxZ] = boxZ;
+    const origin = [minX, minY, minZ];
+    for (let x = minX; x <= maxX; x += gridSteps[0]) {
+      stroke([[x, minY, minZ], [x, maxY, minZ]], "rule");
+    }
+    for (let y = minY; y <= maxY; y += gridSteps[1]) {
+      stroke([[minX, y, minZ], [maxX, y, minZ]], "rule");
+    }
+    context.font = "600 12px system-ui";
+    const axes = [
+      {name: "X", end: [maxX, minY, minZ], dx: 12, dy: 4},
+      {name: "Y", end: [minX, maxY, minZ], dx: -12, dy: 4},
+      {name: "Z", end: [minX, minY, maxZ], dx: 0, dy: -9},
+    ];
+    for (const {name, end, dx, dy} of axes) {
+      const tone = `axis-${name.toLowerCase()}`;
+      stroke([origin, end], tone);
+      context.fillStyle = color(tone);
+      label(name, end, dx, dy);
+    }
+    context.font = "11px system-ui";
+    context.fillStyle = color("muted");
+    for (const x of boxX) label(String(x), [x, minY, minZ], 0, 17);
+    label(String(maxY), [minX, maxY, minZ], 0, 17);
+    label(String(maxZ), [minX, minY, maxZ], -9, 4, "right");
+    context.textAlign = "left";
+    context.fillText("世界坐标 · mm", 12, 18);
+
+    const rows = data.runs[selectedRun].steps;
+    const step = rows[index];
+    const history = rows.slice(0, index + 1);
+    const future = rows.slice(index).map(row => row.after);
+    stroke(future, "actual", {width: 1.4, alpha: 0.23});
+    stroke(history.map(row => row.object), "object", {width: 1.5, alpha: 0.7});
+    const goals = history.flatMap((row, i) => row.visible
+      ? (i && row.state !== history[i - 1].state ? [null, row.goal] : [row.goal]) : [null]);
+    stroke(history.map(row => row.visible ? row.command : null), "command", {width: 2, dash: [2, 4]});
+    stroke(goals, "goal", {width: 1.8, dash: [7, 4], alpha: 0.9});
+    stroke([rows[0].before, ...history.map(row => row.after)], "actual", {width: 2.6});
+    if (step.visible) stroke([step.before, step.goal], "muted", {dash: [3, 4], alpha: 0.75});
+    marker(step.object, "object", "ring");
+    marker(step.goal, "goal", "diamond");
+    marker(step.command, "command", "square");
+    marker(step.before, "actual", "outline");
+    marker(step.after, "actual", "dot");
+  }
+
+  function selectStep(nextIndex) {
+    const run = data.runs[selectedRun];
+    const rows = run.steps;
+    index = Math.max(0, Math.min(rows.length - 1, nextIndex));
+    slider.value = index + 1;
+    const step = rows[index];
+    element("step-label").textContent =
+      `第 ${index + 1} / ${rows.length} 步 · ${formatInterval(step.time, step.end)}`;
+    slider.setAttribute("aria-valuetext", element("step-label").textContent);
+    element("prev").disabled = index === 0;
+    element("next").disabled = index === rows.length - 1;
+    [...step.goal, ...step.before, ...step.after, ...(step.object ?? [null, null, null])].forEach((value, i) => {
+      positionCells[i].textContent = value === null ? "—" : value.toFixed(2);
+    });
+    const samePhase = row => row.state === step.state && row.visible === step.visible;
+    let first = index, last = index;
+    while (first > 0 && samePhase(rows[first - 1])) first--;
+    while (last + 1 < rows.length && samePhase(rows[last + 1])) last++;
+    element("phase-name").textContent = step.visible ? phaseActivities[step.state] : "等待补料";
+    element("phase-time").textContent = formatInterval(rows[first].time, rows[last].end);
+    const transition = element("phase-transition");
+    transition.hidden = index === rows.length - 1 || step.state === step.next;
+    transition.textContent = transition.hidden ? "" : `下一阶段 ${phases[step.next]}（${reasons[step.reason]}）`;
+
+    const error = distance(step);
+    const errorValue = element("tracking-error");
+    const threshold = element("grasp-threshold");
+    errorValue.textContent = step.visible ? `${error.toFixed(2)} mm` : "—";
+    threshold.hidden = !step.visible || (step.state !== "DESCEND" && step.state !== "TRACK");
+    threshold.textContent = threshold.hidden ? "" : `抓取阈值 ${run.graspTolerance} mm`;
+    errorValue.dataset.threshold = threshold.hidden ? "" : error < run.graspTolerance ? "within" : "above";
+    drawChart();
+  }
+
+  function chooseRun(value) {
+    selectedRun = value;
+    const run = data.runs[value];
+    const rows = run.steps;
+    const result = element("run-result");
+    result.textContent = run.success ? "成功" : "失败";
+    result.dataset.success = run.success;
+    element("run-reason").textContent = run.outcome;
+    element("run-time").textContent = `${run.elapsed.toFixed(2)} s`;
+    element("run-steps").textContent = `共 ${rows.length} 步`;
+    const events = element("event");
+    events.replaceChildren(new Option("选择事件", ""));
+    rows.forEach((step, i) => {
+      const labels = [];
+      if (i === rows.length - 1) labels.push(run.outcome);
+      else if (step.state !== step.next) labels.push(`${phases[step.state]} → ${phases[step.next]}（${reasons[step.reason]}）`);
+      if (labels.length) events.add(new Option(`第 ${i + 1} 步 · ${labels.join(" / ")}`, i));
+    });
+    slider.max = rows.length;
+    selectStep(index);
+  }
+
+  function pause() {
+    clearInterval(timer);
+    timer = null;
+    element("play").textContent = "播放";
+    element("step-label").setAttribute("aria-live", "polite");
+  }
+  function seek(nextIndex) {
+    pause();
+    selectStep(nextIndex);
+  }
+  element("play").addEventListener("click", () => {
+    if (timer !== null) return pause();
+    if (index === Number(slider.max) - 1) selectStep(0);
+    element("play").textContent = "暂停";
+    element("step-label").setAttribute("aria-live", "off");
+    timer = setInterval(() => {
+      selectStep(index + 1);
+      if (index === Number(slider.max) - 1) pause();
+    }, 1000 / data.hz);
+  });
+  element("run").addEventListener("change", event => { pause(); chooseRun(Number(event.target.value)); });
+  element("event").addEventListener("change", event => {
+    if (event.target.value !== "") seek(Number(event.target.value));
+    event.target.value = "";
+  });
+  element("prev").addEventListener("click", () => seek(index - 1));
+  element("next").addEventListener("click", () => seek(index + 1));
+  slider.addEventListener("input", () => seek(Number(slider.value) - 1));
+  function zoom(factor) {
+    view.zoom = Math.max(0.5, Math.min(4, view.zoom * factor));
+    drawChart();
+  }
+  function orbitBy(yaw, pitch) {
+    view.yaw += yaw;
+    view.pitch = Math.max(-1.45, Math.min(1.45, view.pitch + pitch));
+    drawChart();
+  }
+  canvas.addEventListener("pointerdown", event => {
+    if (event.button !== 0 || orbit) return;
+    canvas.setPointerCapture(event.pointerId);
+    orbit = {id: event.pointerId, x: event.clientX, y: event.clientY};
+  });
+  canvas.addEventListener("pointermove", event => {
+    if (event.pointerId !== orbit?.id) return;
+    orbitBy((event.clientX - orbit.x) * 0.012, (event.clientY - orbit.y) * 0.01);
+    orbit.x = event.clientX;
+    orbit.y = event.clientY;
+  });
+  canvas.addEventListener("lostpointercapture", () => { orbit = null; });
+  canvas.addEventListener("wheel", event => {
+    event.preventDefault();
+    zoom(event.deltaY < 0 ? 1.12 : 1 / 1.12);
+  }, {passive: false});
+  canvas.addEventListener("keydown", event => {
+    const rotations = {ArrowLeft: [-0.12, 0], ArrowRight: [0.12, 0], ArrowUp: [0, -0.12], ArrowDown: [0, 0.12]};
+    if (event.key in rotations) orbitBy(...rotations[event.key]);
+    else if (event.key === "+" || event.key === "=") zoom(1.12);
+    else if (event.key === "-") zoom(1 / 1.12);
+    else return;
+    event.preventDefault();
+  });
+  element("zoom-in").addEventListener("click", () => zoom(1.12));
+  element("zoom-out").addEventListener("click", () => zoom(1 / 1.12));
+  element("reset-view").addEventListener("click", () => {
+    view = {...defaultView};
+    drawChart();
+  });
+  new ResizeObserver(drawChart).observe(canvas);
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", drawChart);
+  chooseRun(0);
+</script>
+</body>
+</html>
