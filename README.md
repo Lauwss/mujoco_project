@@ -37,8 +37,6 @@
 
 当前已有单台 Panda 机械臂和单罐头的流水线原型。原型支持传送带输送、漏抓回收、自动补料和 3D 演示。现有抓取策略使用状态机生成末端目标，由 robosuite 的 OSC 控制器执行。
 
-另有一个无机器人的**静态工位场景**：6.0 m 传送带、进料滑轨、出料篮、三张分拣桌和背景货架，尺寸参数集中在 `envs/station_scene.py`，可用 `python run.py station` 打开。它给下一阶段的多机械臂工位提供统一的尺寸与视觉基准。
-
 下一阶段将搭建多机械臂工位，增加多类别混合上料、物体识别和分类投放，再接入 PID 与 MPC 开展对照实验。
 
 ## 项目架构
@@ -52,8 +50,6 @@
 ```
 
 场景组装由 `envs/factory_scene.py` 负责。`simulation/factory.py` 将工厂场景与 robosuite 的单罐分拣任务连接，并在仿真步进中调用传送带逻辑。MuJoCo 负责机械臂、物体和接触的物理计算。`simulation/pickplace.py` 对外提供观测和执行接口。`controllers/panda.py` 处理机械臂状态和指令转换。`policies/pickplace.py` 中的状态机决定抓取目标。
-
-静态工位场景走另一条不依赖 robosuite 的路径：`envs/station_scene.py` 生成几何与相机，`scripts/station.py` 负责查看，`run.py station` 是入口。
 
 当前传送带使用位置驱动。`simulation/conveyor.py` 在每个物理子步推进带面上未接触夹爪的罐头。夹爪接触罐头后，传送带停止对该罐头的位置驱动。漏抓后，代码隐藏罐头并按配置延迟重新上料。
 
@@ -97,16 +93,13 @@
 | 路径 | 当前职责 |
 |---|---|
 | [`envs/`](envs/) | 加载工厂场景 XML，组装机械臂、物体和料箱。 |
-| [`envs/station_scene.py`](envs/station_scene.py) | 静态工位场景（无机器人）的尺寸参数、MJCF 生成与模型加载。 |
 | [`simulation/`](simulation/) | 推进仿真，采样观测，处理传送带输送和补料。 |
 | [`simulation/factory_config.py`](simulation/factory_config.py) | 工厂仿真的机械臂、控制频率、带速和补料时间配置。 |
 | [`controllers/panda.py`](controllers/panda.py) | 读取 Panda 的末端和关节状态，将末端目标与夹爪指令转换为 robosuite 动作。 |
 | [`policies/pickplace.py`](policies/pickplace.py) | 根据当前观测生成单罐抓取指令。 |
-| [`run.py`](run.py) | 演示、录像、诊断、流水线验收和工位场景查看的统一入口。 |
+| [`run.py`](run.py) | 演示、录像、诊断和流水线验收的统一入口。 |
 | [`scripts/`](scripts/) | 演示、诊断和验收的具体实现。 |
-| [`scripts/station.py`](scripts/station.py) | 工位场景的查看入口：把预置机位换算成自由视角，鼠标可直接拖动。 |
 | [`scripts/diagnostics.py`](scripts/diagnostics.py) | 环境自检、流水线验收、策略诊断和可达性检查。 |
-| [`factory_station/`](factory_station/) | 工位场景的 XML、预览图与双击启动器（逻辑在 `envs/`、`scripts/`）。 |
 
 ## 运行现有原型
 
@@ -158,9 +151,6 @@ conda run -n mujoco --no-capture-output python run.py verify
 
 # 打开工厂原型的 3D 演示
 conda run -n mujoco --no-capture-output python run.py demo --scene factory --episodes 1
-
-# 打开静态工位场景（无机器人，纯 MuJoCo；--camera 可选 front/side/top/overview）
-conda run -n mujoco --no-capture-output python run.py station
 
 # 无窗口运行静态分拣并录制最后一回合
 conda run -n mujoco --no-capture-output python run.py demo --scene static --episodes 10 --no-viewer --record
