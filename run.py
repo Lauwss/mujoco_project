@@ -16,7 +16,7 @@ def main():
 
     demo = commands.add_parser("demo", help="运行分拣演示")
     demo.add_argument("--scene", choices=("factory", "static", "station"), default="factory",
-                      help="factory=流水线原型, static=静态分拣, station=工位场景（无机器人）")
+                      help="factory=流水线原型, static=静态分拣, station=工位场景（静态，含三台机械臂）")
     demo.add_argument("--episodes", type=positive_int, default=1)
     demo.add_argument("--belt-speed", type=float, default=None, help="工厂传送带速度，单位 m/s")
     demo.add_argument("--no-viewer", action="store_true", help="无窗口运行（station 场景改为渲染预览图）")
