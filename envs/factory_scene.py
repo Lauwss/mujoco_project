@@ -1,6 +1,7 @@
 """Assemble the factory arena, robot and objects for MuJoCo."""
 
 from pathlib import Path
+from xml.etree import ElementTree
 
 import numpy as np
 from robosuite.environments.manipulation.manipulation_env import ManipulationEnv
@@ -56,10 +57,72 @@ class FactoryStationArena(Arena):
 
     The scene has a 6.0 m conveyor, an infeed chute, an outlet basket, three
     sorting tables and a background shelf, and ships its own cameras
-    (front / side / top / overview). It contains no robot and no object, so it
-    is assembled as an arena only; the single-arm task keeps using
-    FactoryBinsArena above.
+    (front / side / top / overview). It contains no robot and no object; the
+    arms are added by ``build_station_model`` below.
     """
 
     def __init__(self):
         super().__init__(str(STATION_XML_PATH))
+
+
+# 工位场景里三张分拣桌的位置，机械臂放在每张桌子右侧（项目坐标 x 正向）
+STATION_TABLE_XS = (-1.00, 0.92, 2.84)
+STATION_TABLE_Y = 0.64
+STATION_ARM_X_OFFSET = 0.62
+STATION_CAMERAS = ("front", "side", "top", "overview")
+
+
+def station_arm_positions():
+    """每张分拣桌右侧的机械臂基座位置。"""
+    return [(x + STATION_ARM_X_OFFSET, STATION_TABLE_Y, 0.0) for x in STATION_TABLE_XS]
+
+
+def _station_geom_materials():
+    """原始工位 XML 里每个 geom 用的材质名，用来修复 robosuite 合并后的丢失。"""
+    root = ElementTree.parse(str(STATION_XML_PATH)).getroot()
+    return {
+        geom.get("name"): geom.get("material")
+        for geom in root.iter("geom")
+        if geom.get("name") and geom.get("material")
+    }
+
+
+def _repair_merged_xml(xml_text):
+    """修复 robosuite 合并时对工位场景做的两处改动。
+
+    ``Arena`` 会把 group 0 的 geom 统一刷成碰撞色并丢掉材质引用，而合并进
+    来的机器人 XML 用 ``angle="radian"`` 会覆盖场景的 ``angle="degree"``。
+    这里把材质名还原、把角度单位改回 degree（机器人模型本身不含 euler）。
+    """
+    root = ElementTree.fromstring(xml_text)
+    root.set("model", "factory_station")
+    compiler = root.find("compiler")
+    if compiler is not None:
+        compiler.set("angle", "degree")
+    materials = _station_geom_materials()
+    for geom in root.iter("geom"):
+        name = geom.get("name")
+        if name in materials:
+            geom.set("material", materials[name])
+            geom.attrib.pop("rgba", None)
+    return ElementTree.tostring(root, encoding="unicode")
+
+
+def build_station_model():
+    """把工位场景和三台 Panda 装成一个可直接渲染的 MjModel。
+
+    机械臂放在每张分拣桌右侧，默认朝 -x（即朝向自己的桌子）。
+    """
+    import mujoco
+    from robosuite.models.robots import Panda
+
+    arena = FactoryStationArena()
+    robots = []
+    for index, position in enumerate(station_arm_positions()):
+        robot = Panda(idn=index)
+        robot.set_base_xpos(position)
+        robot.set_base_ori([0.0, 0.0, np.pi])
+        robots.append(robot)
+
+    task = ManipulationTask(mujoco_arena=arena, mujoco_robots=robots, mujoco_objects=[])
+    return mujoco.MjModel.from_xml_string(_repair_merged_xml(task.get_xml()))

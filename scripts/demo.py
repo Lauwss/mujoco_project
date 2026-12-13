@@ -14,7 +14,7 @@ PROJ_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJ_ROOT))
 
 RESULTS_DIR = PROJ_ROOT / "results"
-STATION_XML = PROJ_ROOT / "envs" / "xmls" / "factory_station.xml"
+STATION_CAMERAS = ("front", "side", "top", "overview")
 IDLE_PACE = 0.03
 STATION_ALIGN_SECONDS = 1.5
 
@@ -111,17 +111,19 @@ def run_viewer(env, episodes, *, camera, pace, record=False):
 
 
 def station_model():
-    """Load the static station scene (MuJoCo only, no robosuite)."""
-    if not STATION_XML.is_file():
-        raise SystemExit(f"找不到场景文件: {STATION_XML}")
-    model = mujoco.MjModel.from_xml_path(str(STATION_XML))
+    """Assemble the station scene with one Panda arm per sorting table."""
+    from envs.factory_scene import build_station_model
+
+    model = build_station_model()
     data = mujoco.MjData(model)
     mujoco.mj_forward(model, data)
     return model, data
 
 
 def station_cameras(model):
-    return [mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_CAMERA, i) for i in range(model.ncam)]
+    """The station scene's own cameras, in a fixed order."""
+    available = {mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_CAMERA, i) for i in range(model.ncam)}
+    return [name for name in STATION_CAMERAS if name in available]
 
 
 def _station_camera_pose(model, data, cam_id):
@@ -197,6 +199,7 @@ def run_station_viewer(camera="overview"):
 
     try:
         with closing(mujoco.viewer.launch_passive(model, data, show_right_ui=False)) as viewer:
+            viewer.opt.geomgroup[0] = 0    # 隐藏机器人碰撞壳，只留外观网格
             viewer.sync()
             deadline = time.time() + STATION_ALIGN_SECONDS
             while viewer.is_running() and time.time() < deadline:
@@ -222,11 +225,16 @@ def render_station_views(height=960, width=1280):
     import imageio
 
     model, data = station_model()
+    # 合并了机器人之后 offscreen framebuffer 由 robosuite 决定，按需放大
+    model.vis.global_.offwidth = max(int(model.vis.global_.offwidth), width)
+    model.vis.global_.offheight = max(int(model.vis.global_.offheight), height)
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     renderer = mujoco.Renderer(model, height, width)
+    option = mujoco.MjvOption()
+    option.geomgroup[0] = 0    # 隐藏机器人碰撞壳，只留外观网格
     try:
         for cam in station_cameras(model):
-            renderer.update_scene(data, camera=cam)
+            renderer.update_scene(data, camera=cam, scene_option=option)
             path = RESULTS_DIR / f"station_{cam}.png"
             imageio.imwrite(path, renderer.render())
             print(f"预览图已保存: {path}")
