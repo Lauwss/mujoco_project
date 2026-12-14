@@ -23,6 +23,7 @@ class PickPlaceSimulation:
         self.env = env
         self.arm = PandaArm(env)
         self.observation = None
+        self.last_action = None
 
     @property
     def drop_xy(self):
@@ -42,14 +43,22 @@ class PickPlaceSimulation:
         return self.observation
 
     def reset(self):
+        self.last_action = None
         return self._sample(self.env.reset(), {})
 
     def step(self, command):
         if self.observation is None:
             raise RuntimeError("Call reset() before step()")
         action = self.arm.to_action(command, self.observation.arm)
+        self.last_action = action.copy()
         obs, reward, done, info = self.env.step(action)
         return self._sample(obs, info), reward, done, info
+
+    def gripper_contacts(self):
+        """Return any gripper contact and simultaneous contact of both fingerpads."""
+        can = self.env.objects[self.env.object_id]
+        gripper = self.env.robots[0].gripper["right"]
+        return self.env.check_contact(gripper, can), self.env._check_grasp(gripper, can)
 
     def succeeded(self):
         return bool(self.env._check_success())
