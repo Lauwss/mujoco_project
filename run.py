@@ -3,6 +3,9 @@
 import argparse
 
 
+POLICY_CHOICES = ("baseline", "baseline-pid", "direct-track", "direct-track-pid")
+
+
 def positive_int(value):
     result = int(value)
     if result < 1:
@@ -17,10 +20,26 @@ def main():
     demo = commands.add_parser("demo", help="运行分拣演示")
     demo.add_argument("--scene", choices=("factory", "static", "station"), default="factory",
                       help="factory=流水线原型, static=静态分拣, station=工位场景（三台 Panda 机械臂）")
+    demo.add_argument(
+        "--policy", choices=POLICY_CHOICES, default="baseline",
+        help="抓取策略，baseline-pid 在原状态机上使用 PID，direct-track-pid 只在直接追踪时使用 PID",
+    )
     demo.add_argument("--episodes", type=positive_int, default=1)
     demo.add_argument("--belt-speed", type=float, default=None, help="工厂传送带速度，单位 m/s")
-    demo.add_argument("--no-viewer", action="store_true", help="无窗口运行（station 场景改为渲染预览图）")
+    demo.add_argument("--no-viewer", action="store_true", help="无窗口运行")
     demo.add_argument("--record", action="store_true", help="录制最后一回合")
+
+    benchmark = commands.add_parser("benchmark", help="在三档带速下评估单罐抓取与投放")
+    benchmark.add_argument("--policy", choices=POLICY_CHOICES, default="baseline")
+    benchmark.add_argument("--episodes", type=positive_int, default=8, help="每档带速的回合数")
+
+    trace = commands.add_parser("trace", help="记录并回放分拣策略的每个控制步")
+    trace.add_argument("--scene", choices=("factory", "static"), default="factory")
+    trace.add_argument("--belt-speed", type=float, help="工厂传送带速度，单位 m/s")
+    trace.add_argument("--policy", choices=POLICY_CHOICES, default="baseline")
+    trace.add_argument("--compare-policy", choices=POLICY_CHOICES, help="用同一个初始状态跑第二种策略")
+    trace.add_argument("--seed", type=int, default=0)
+    trace.add_argument("--output", help="HTML 保存路径，默认输出到 results/")
 
     commands.add_parser("verify", help="验收工厂传送带")
     commands.add_parser("diagnose", help="诊断静态分拣策略")
@@ -28,17 +47,47 @@ def main():
     commands.add_parser("check-env", help="检查仿真依赖和离屏渲染")
     args = parser.parse_args()
 
-    if args.command == "demo":
-        if args.scene != "factory" and args.belt_speed is not None:
+    if args.command in ("demo", "benchmark", "trace"):
+        if (args.command in ("demo", "trace") and args.scene != "factory"
+                and args.belt_speed is not None):
             parser.error("--belt-speed 只适用于工厂场景")
-        if args.scene == "station" and args.record:
+        if args.command == "demo" and args.scene == "station" and args.record:
             parser.error("--record 只适用于分拣演示")
-        from scripts.demo import run_demo
+        if args.command == "trace" and not 0 <= args.seed < 2**32:
+            parser.error("--seed 必须在 0 到 4294967295 之间")
+        from policies.baseline_pid import BaselinePIDPolicy
+        from policies.direct_track_pid import DirectTrackPIDPolicy
+        from policies.pickplace import DirectTrackPolicy, PickPlacePolicy
 
-        run_demo(
-            args.scene, args.episodes, viewer=not args.no_viewer,
-            record=args.record, belt_speed=args.belt_speed,
-        )
+        policy_factories = {
+            "baseline": PickPlacePolicy,
+            "baseline-pid": BaselinePIDPolicy,
+            "direct-track": DirectTrackPolicy,
+            "direct-track-pid": DirectTrackPIDPolicy,
+        }
+        policy_factory = policy_factories[args.policy]
+        if args.command == "benchmark":
+            from scripts.benchmark import run_benchmark
+
+            run_benchmark(policy_factory, args.episodes)
+        elif args.command == "trace":
+            from scripts.control_trace import run_trace
+
+            selected = [args.policy]
+            if args.compare_policy is not None:
+                selected.append(args.compare_policy)
+            run_trace(
+                args.scene, [(name, policy_factories[name]) for name in selected],
+                belt_speed=args.belt_speed, seed=args.seed, output=args.output,
+            )
+        else:
+            from scripts.demo import run_demo
+
+            run_demo(
+                args.scene, args.episodes, viewer=not args.no_viewer,
+                record=args.record, belt_speed=args.belt_speed,
+                policy_factory=policy_factory,
+            )
     elif args.command == "verify":
         from scripts.diagnostics import verify
 

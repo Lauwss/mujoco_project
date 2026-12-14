@@ -13,7 +13,7 @@ from controllers.panda import ArmCommand, PandaArm
 from policies.pickplace import PickPlacePolicy, PickPlaceTuning
 from scripts.demo import make_static_demo_env, run_episode
 from simulation.factory import FactoryLinePickPlace
-from simulation.factory_config import FactoryConfig
+from simulation.factory_config import BENCHMARK_BELT_SPEEDS, FactoryConfig
 
 RESULTS_DIR = Path(__file__).resolve().parent.parent / "results"
 TASKS = ["PickPlaceCan", "NutAssemblySquare"]
@@ -133,7 +133,7 @@ def verify():
     print("工厂流水线环境验收 (罐头无干扰自由流过)")
     print("-" * 66)
     all_ok = True
-    for speed in [0.02, 0.05, 0.1]:
+    for speed in BENCHMARK_BELT_SPEEDS:
         ride, zmin, zmax, misses, feds = measure_speed(speed)
         speed_ok = abs(ride - speed) < speed * 0.02 + 0.001
         z_ok = (zmax - zmin) < 0.01
