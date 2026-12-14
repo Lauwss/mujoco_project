@@ -16,7 +16,6 @@ sys.path.insert(0, str(PROJ_ROOT))
 RESULTS_DIR = PROJ_ROOT / "results"
 STATION_CAMERAS = ("front", "side", "top", "overview")
 IDLE_PACE = 0.03
-STATION_ALIGN_SECONDS = 8.0    # viewer 启动后会做几秒的自动取景，这段时间持续压住起始机位
 
 
 def make_static_demo_env(*, camera=False, hard_reset=True):
@@ -201,15 +200,13 @@ def run_station_viewer(camera="overview"):
         with closing(mujoco.viewer.launch_passive(model, data, show_right_ui=False)) as viewer:
             viewer.opt.geomgroup[0] = 0    # 隐藏机器人碰撞壳，只留外观网格
             viewer.sync()
-            deadline = time.time() + STATION_ALIGN_SECONDS
-            while viewer.is_running() and time.time() < deadline:
-                _use_station_camera(viewer, model, data, cam_id)
-                viewer.sync()
-                time.sleep(IDLE_PACE)
-            if not viewer.is_running():
-                return
+            # viewer 启动时会先自己取一次景，等它稳定下来再把机位改成预置视角；
+            # 只设一次就够（反复设置反而会触发它自己的缓动动画）
+            time.sleep(0.5)
             _use_station_camera(viewer, model, data, cam_id)
             viewer.sync()
+            if not viewer.is_running():
+                return
             print(f"工位场景已打开，起始机位: {cam_name}")
             print("左键拖动旋转、滚轮缩放、右键平移；左侧 Camera 下拉可切换预置机位。")
             print("窗口保持打开，关闭窗口即退出。")
