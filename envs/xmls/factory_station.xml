@@ -238,6 +238,24 @@
       <geom name="cart_right_handle_bar" type="box" pos="4.5200 -2.0500 1.0200" size="0.0120 0.2400 0.0120" material="dark_metal" group="1"/>
     </body>
 
+    <!-- ===== 机械臂基座台面：0.4 m 高，位于每张分拣桌的另一侧（x 负向） =====
+         位置与 envs/factory_scene.py 里 station_arm_positions() 一一对应 -->
+    <body name="arm_pedestal_0" pos="-1.6200 0.6400 0.0000">
+      <geom name="arm_pedestal_0_column" type="box" pos="0 0 0.2000" size="0.1800 0.1800 0.2000" material="metal" group="1"/>
+      <geom name="arm_pedestal_0_plate" type="box" pos="0 0 0.3880" size="0.2200 0.2200 0.0120" material="dark_metal" group="1"/>
+      <geom name="arm_pedestal_0_foot" type="box" pos="0 0 0.0120" size="0.2200 0.2200 0.0120" material="dark_metal" group="1"/>
+    </body>
+    <body name="arm_pedestal_1" pos="0.3000 0.6400 0.0000">
+      <geom name="arm_pedestal_1_column" type="box" pos="0 0 0.2000" size="0.1800 0.1800 0.2000" material="metal" group="1"/>
+      <geom name="arm_pedestal_1_plate" type="box" pos="0 0 0.3880" size="0.2200 0.2200 0.0120" material="dark_metal" group="1"/>
+      <geom name="arm_pedestal_1_foot" type="box" pos="0 0 0.0120" size="0.2200 0.2200 0.0120" material="dark_metal" group="1"/>
+    </body>
+    <body name="arm_pedestal_2" pos="2.2200 0.6400 0.0000">
+      <geom name="arm_pedestal_2_column" type="box" pos="0 0 0.2000" size="0.1800 0.1800 0.2000" material="metal" group="1"/>
+      <geom name="arm_pedestal_2_plate" type="box" pos="0 0 0.3880" size="0.2200 0.2200 0.0120" material="dark_metal" group="1"/>
+      <geom name="arm_pedestal_2_foot" type="box" pos="0 0 0.0120" size="0.2200 0.2200 0.0120" material="dark_metal" group="1"/>
+    </body>
+
     <camera name="front" pos="0.000 8.600 3.000" xyaxes="-1.0000 -0.0000 0.0000 0.0000 -0.2580 0.9661" fovy="52"/>
     <camera name="side" pos="5.000 1.300 2.400" xyaxes="-0.1483 0.9889 0.0000 -0.2813 -0.0422 0.9587" fovy="55"/>
     <camera name="top" pos="0.000 0.600 9.600" xyaxes="1.0000 -0.0000 0.0000 0.0000 1.0000 0.0000" fovy="58"/>

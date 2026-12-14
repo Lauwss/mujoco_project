@@ -65,16 +65,21 @@ class FactoryStationArena(Arena):
         super().__init__(str(STATION_XML_PATH))
 
 
-# 工位场景里三张分拣桌的位置，机械臂放在每张桌子右侧（项目坐标 x 正向）
+# 工位场景里三张分拣桌的位置；机械臂装在每张桌子另一侧（项目坐标 x 负向）的
+# 0.4 m 高基座台面上，台面几何在 envs/xmls/factory_station.xml 的 arm_pedestal_*
 STATION_TABLE_XS = (-1.00, 0.92, 2.84)
 STATION_TABLE_Y = 0.64
-STATION_ARM_X_OFFSET = 0.62
+STATION_ARM_X_OFFSET = -0.62
+STATION_ARM_BASE_HEIGHT = 0.40
 STATION_CAMERAS = ("front", "side", "top", "overview")
 
 
 def station_arm_positions():
-    """每张分拣桌右侧的机械臂基座位置。"""
-    return [(x + STATION_ARM_X_OFFSET, STATION_TABLE_Y, 0.0) for x in STATION_TABLE_XS]
+    """每张分拣桌另一侧的机械臂基座位置（坐在 0.4 m 台面上）。"""
+    return [
+        (x + STATION_ARM_X_OFFSET, STATION_TABLE_Y, STATION_ARM_BASE_HEIGHT)
+        for x in STATION_TABLE_XS
+    ]
 
 
 def _station_geom_materials():
@@ -118,7 +123,7 @@ def _repair_merged_xml(xml_text):
 def build_station_model():
     """把工位场景和三台 Panda 装成一个可直接渲染的 MjModel。
 
-    机械臂放在每张分拣桌右侧，默认朝 -x（即朝向自己的桌子）。
+    机械臂坐在每张分拣桌另一侧的 0.4 m 台面上，默认朝 +x（即朝向自己的桌子）。
     """
     import mujoco
     from robosuite.models.robots import Panda
@@ -128,7 +133,6 @@ def build_station_model():
     for index, position in enumerate(station_arm_positions()):
         robot = Panda(idn=index)
         robot.set_base_xpos(position)
-        robot.set_base_ori([0.0, 0.0, np.pi])
         robots.append(robot)
 
     task = ManipulationTask(mujoco_arena=arena, mujoco_robots=robots, mujoco_objects=[])

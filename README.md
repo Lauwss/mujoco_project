@@ -37,7 +37,7 @@
 
 当前已有单台 Panda 机械臂和单罐头的流水线原型。原型支持传送带输送、漏抓回收、自动补料和 3D 演示。现有抓取策略使用状态机生成末端目标，由 robosuite 的 OSC 控制器执行。
 
-另有一个静态工位场景 `envs/xmls/factory_station.xml`：6.0 m 传送带、进料滑轨、出料篮、三张分拣桌、背景货架，以及每张桌子右侧的三台 Panda 机械臂（由 `envs/factory_scene.py` 的 `build_station_model` 用 robosuite 组装，`FactoryStationArena` 负责场景），作为下一阶段多机械臂工位的尺寸与视觉基准。
+另有一个静态工位场景 `envs/xmls/factory_station.xml`：6.0 m 传送带、进料滑轨、出料篮、三张分拣桌、背景货架，以及每张桌子另一侧、立在 0.4 m 基座台面上的三台 Panda 机械臂（台面几何在场景 XML 里，机械臂由 `envs/factory_scene.py` 的 `build_station_model` 用 robosuite 组装），作为下一阶段多机械臂工位的尺寸与视觉基准。
 
 下一阶段将搭建多机械臂工位，增加多类别混合上料、物体识别和分类投放，再接入 PID 与 MPC 开展对照实验。
 
@@ -95,7 +95,7 @@
 | 路径 | 当前职责 |
 |---|---|
 | [`envs/`](envs/) | 加载工厂场景 XML，组装机械臂、物体和料箱；`FactoryStationArena` 提供静态工位场景。 |
-| [`envs/xmls/factory_station.xml`](envs/xmls/factory_station.xml) | 静态工位场景：6.0 m 传送带、三张分拣桌、货架、4 个预置相机；三台 Panda 机械臂由 `envs/factory_scene.py` 在运行时装到每张桌子右侧。 |
+| [`envs/xmls/factory_station.xml`](envs/xmls/factory_station.xml) | 静态工位场景：6.0 m 传送带、三张分拣桌、货架、4 个预置相机；桌子另一侧有 0.4 m 高的机械臂基座台面；三台 Panda 机械臂由 `envs/factory_scene.py` 在运行时装到台面上。 |
 | [`simulation/`](simulation/) | 推进仿真，采样观测，处理传送带输送和补料。 |
 | [`simulation/factory_config.py`](simulation/factory_config.py) | 工厂仿真的机械臂、控制频率、带速和补料时间配置。 |
 | [`controllers/panda.py`](controllers/panda.py) | 读取 Panda 的末端和关节状态，将末端目标与夹爪指令转换为 robosuite 动作。 |
