@@ -99,6 +99,13 @@ def _repair_merged_xml(xml_text):
     compiler = root.find("compiler")
     if compiler is not None:
         compiler.set("angle", "degree")
+    # robosuite 的 Arena 会加两个 mocap 目标球（给它的 viewer UI 用的），
+    # 这个场景里没用，去掉免得画面里多出标记物
+    worldbody = root.find("worldbody")
+    if worldbody is not None:
+        for body in list(worldbody):
+            if body.tag == "body" and body.get("mocap") is not None:
+                worldbody.remove(body)
     materials = _station_geom_materials()
     for geom in root.iter("geom"):
         name = geom.get("name")

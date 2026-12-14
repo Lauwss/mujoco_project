@@ -16,7 +16,7 @@ sys.path.insert(0, str(PROJ_ROOT))
 RESULTS_DIR = PROJ_ROOT / "results"
 STATION_CAMERAS = ("front", "side", "top", "overview")
 IDLE_PACE = 0.03
-STATION_ALIGN_SECONDS = 1.5
+STATION_ALIGN_SECONDS = 8.0    # viewer 启动后会做几秒的自动取景，这段时间持续压住起始机位
 
 
 def make_static_demo_env(*, camera=False, hard_reset=True):
