@@ -1,0 +1,137 @@
+<mujoco model="factory_station">
+  <!-- 三机械臂工位：完整工厂流水线环境 + 机器人安全围栏、工位标识与车间设施 -->
+  <asset>
+    <texture builtin="gradient" height="256" rgb1=".9 .9 1." rgb2=".2 .3 .4" type="skybox" width="256"/>
+    <texture file="../textures/light-gray-floor-tile.png" type="2d" name="texplane"/>
+    <material name="floorplane" reflectance="0.01" shininess="0.0" specular="0.0" texrepeat="2 2" texture="texplane" texuniform="true"/>
+    <texture file="../textures/steel-brushed.png" type="cube" name="tex-steel-brushed"/>
+    <material name="alu_frame" reflectance="0.6" shininess="0.7" texrepeat="1 1" texture="tex-steel-brushed"/>
+    <texture file="../textures/light-gray-plaster.png" type="2d" name="tex-light-gray-plaster"/>
+    <material name="walls_mat" reflectance="0.0" shininess="0.1" specular="0.1" texrepeat="3 3" texture="tex-light-gray-plaster" texuniform="true"/>
+    <material name="safety_yellow" rgba="0.95 0.70 0.08 1" specular="0.2" shininess="0.3"/>
+    <material name="cabinet_blue" rgba="0.20 0.32 0.42 1" specular="0.2" shininess="0.3"/>
+  </asset>
+  <worldbody>
+    <geom condim="3" group="1" material="floorplane" name="floor" pos="0 0 0" size="3 3 .125" type="plane"/>
+    <!-- 厂房墙体 -->
+    <geom pos="-1.25 2.25 1.5" quat="0.6532815 0.6532815 0.2705981 0.2705981" size="1.06 1.5 0.01" type="box" conaffinity="0" contype="0" group="1" name="wall_leftcorner_visual" material="walls_mat"/>
+    <geom pos="-1.25 -2.25 1.5" quat="0.6532815 0.6532815 -0.2705981 -0.2705981" size="1.06 1.5 0.01" type="box" conaffinity="0" contype="0" group="1" name="wall_rightcorner_visual" material="walls_mat"/>
+    <geom pos="1.25 3 1.5" quat="0.7071 0.7071 0 0" size="1.75 1.5 0.01" type="box" conaffinity="0" contype="0" group="1" name="wall_left_visual" material="walls_mat"/>
+    <geom pos="1.25 -3 1.5" quat="0.7071 -0.7071 0 0" size="1.75 1.5 0.01" type="box" conaffinity="0" contype="0" group="1" name="wall_right_visual" material="walls_mat"/>
+    <geom pos="-2 0 1.5" quat="0.5 0.5 0.5 0.5" size="1.5 1.5 0.01" type="box" conaffinity="0" contype="0" group="1" name="wall_rear_visual" material="walls_mat"/>
+    <geom pos="3 0 1.5" quat="0.5 0.5 -0.5 -0.5" size="3 1.5 0.01" type="box" conaffinity="0" contype="0" group="1" name="wall_front_visual" material="walls_mat"/>
+
+    <!-- ===== 料箱 bin1 (待分拣原料箱, 工业蓝塑料) ===== -->
+    <body name="bin1" pos="0.1 -0.25 0.8">
+      <geom pos="0 0 0" size="0.2 0.25 0.02" type="box" group="0" friction="1 0.005 0.0001" rgba="0.25 0.4 0.62 1"/>
+      <geom pos="0 0 0" size="0.2 0.25 0.02" type="box" conaffinity="0" contype="0" group="1" rgba="0.25 0.4 0.62 1"/>
+      <geom pos="0 0.25 0.05" size="0.21 0.01 0.05" type="box" group="0" friction="1 0.005 0.0001" rgba="0.25 0.4 0.62 1"/>
+      <geom pos="0 0.25 0.05" size="0.21 0.01 0.05" type="box" conaffinity="0" contype="0" group="1" rgba="0.25 0.4 0.62 1"/>
+      <geom pos="0 -0.25 0.05" size="0.21 0.01 0.05" type="box" group="0" friction="1 0.005 0.0001" rgba="0.25 0.4 0.62 1"/>
+      <geom pos="0 -0.25 0.05" size="0.21 0.01 0.05" type="box" conaffinity="0" contype="0" group="1" rgba="0.25 0.4 0.62 1"/>
+      <geom pos="0.2 0 0.05" size="0.01 0.25 0.05" type="box" group="0" friction="1 0.005 0.0001" rgba="0.25 0.4 0.62 1"/>
+      <geom pos="0.2 0 0.05" size="0.01 0.25 0.05" type="box" conaffinity="0" contype="0" group="1" rgba="0.25 0.4 0.62 1"/>
+      <geom pos="-0.2 0 0.05" size="0.01 0.25 0.05" type="box" group="0" friction="1 0.005 0.0001" rgba="0.25 0.4 0.62 1"/>
+      <geom pos="-0.2 0 0.05" size="0.01 0.25 0.05" type="box" conaffinity="0" contype="0" group="1" rgba="0.25 0.4 0.62 1"/>
+      <geom pos="0.15 0.2 -0.4" size="0.01 0.4" type="cylinder" conaffinity="0" contype="0" group="1" name="station_bin1_leg1" rgba="0.4 0.4 0.42 1"/>
+      <geom pos="-0.15 0.2 -0.4" size="0.01 0.4" type="cylinder" conaffinity="0" contype="0" group="1" name="station_bin1_leg2" rgba="0.4 0.4 0.42 1"/>
+      <geom pos="-0.15 -0.2 -0.4" size="0.01 0.4" type="cylinder" conaffinity="0" contype="0" group="1" name="station_bin1_leg3" rgba="0.4 0.4 0.42 1"/>
+      <geom pos="0.15 -0.2 -0.4" size="0.01 0.4" type="cylinder" conaffinity="0" contype="0" group="1" name="station_bin1_leg4" rgba="0.4 0.4 0.42 1"/>
+    </body>
+
+    <!-- ===== 成品箱 bin2 ===== -->
+    <body name="bin2" pos="0.1 0.28 0.8">
+      <geom pos="0 0 0" size="0.2 0.25 0.02" type="box" group="0" friction="1 0.005 0.0001" rgba="0.16 0.3 0.5 1"/>
+      <geom pos="0 0 0" size="0.2 0.25 0.02" type="box" conaffinity="0" contype="0" group="1" rgba="0.16 0.3 0.5 1"/>
+      <geom pos="0 0.25 0.05" size="0.21 0.01 0.05" type="box" group="0" friction="1 0.005 0.0001" rgba="0.16 0.3 0.5 1"/>
+      <geom pos="0 0.25 0.05" size="0.21 0.01 0.05" type="box" conaffinity="0" contype="0" group="1" rgba="0.16 0.3 0.5 1"/>
+      <geom pos="0 -0.25 0.05" size="0.21 0.01 0.05" type="box" group="0" friction="1 0.005 0.0001" rgba="0.16 0.3 0.5 1"/>
+      <geom pos="0 -0.25 0.05" size="0.21 0.01 0.05" type="box" conaffinity="0" contype="0" group="1" rgba="0.16 0.3 0.5 1"/>
+      <geom pos="0.2 0 0.05" size="0.01 0.25 0.05" type="box" group="0" friction="1 0.005 0.0001" rgba="0.16 0.3 0.5 1"/>
+      <geom pos="0.2 0 0.05" size="0.01 0.25 0.05" type="box" conaffinity="0" contype="0" group="1" rgba="0.16 0.3 0.5 1"/>
+      <geom pos="-0.2 0 0.05" size="0.01 0.25 0.05" type="box" group="0" friction="1 0.005 0.0001" rgba="0.16 0.3 0.5 1"/>
+      <geom pos="-0.2 0 0.05" size="0.01 0.25 0.05" type="box" conaffinity="0" contype="0" group="1" rgba="0.16 0.3 0.5 1"/>
+      <geom pos="0.15 0.2 -0.4" size="0.01 0.4" type="cylinder" conaffinity="0" contype="0" group="1" name="station_bin2_leg1" rgba="0.4 0.4 0.42 1"/>
+      <geom pos="-0.15 0.2 -0.4" size="0.01 0.4" type="cylinder" conaffinity="0" contype="0" group="1" name="station_bin2_leg2" rgba="0.4 0.4 0.42 1"/>
+      <geom pos="-0.15 -0.2 -0.4" size="0.01 0.4" type="cylinder" conaffinity="0" contype="0" group="1" name="station_bin2_leg3" rgba="0.4 0.4 0.42 1"/>
+      <geom pos="0.15 -0.2 -0.4" size="0.01 0.4" type="cylinder" conaffinity="0" contype="0" group="1" name="station_bin2_leg4" rgba="0.4 0.4 0.42 1"/>
+    </body>
+
+    <!-- ===== 成品箱 bin3 ===== -->
+    <body name="bin3" pos="0.1 0.81 0.8">
+      <geom pos="0 0 0" size="0.2 0.25 0.02" type="box" group="0" friction="1 0.005 0.0001" rgba="0.2 0.5 0.3 1"/>
+      <geom pos="0 0 0" size="0.2 0.25 0.02" type="box" conaffinity="0" contype="0" group="1" rgba="0.2 0.5 0.3 1"/>
+      <geom pos="0 0.25 0.05" size="0.21 0.01 0.05" type="box" group="0" friction="1 0.005 0.0001" rgba="0.2 0.5 0.3 1"/>
+      <geom pos="0 0.25 0.05" size="0.21 0.01 0.05" type="box" conaffinity="0" contype="0" group="1" rgba="0.2 0.5 0.3 1"/>
+      <geom pos="0 -0.25 0.05" size="0.21 0.01 0.05" type="box" group="0" friction="1 0.005 0.0001" rgba="0.2 0.5 0.3 1"/>
+      <geom pos="0 -0.25 0.05" size="0.21 0.01 0.05" type="box" conaffinity="0" contype="0" group="1" rgba="0.2 0.5 0.3 1"/>
+      <geom pos="0.2 0 0.05" size="0.01 0.25 0.05" type="box" group="0" friction="1 0.005 0.0001" rgba="0.2 0.5 0.3 1"/>
+      <geom pos="0.2 0 0.05" size="0.01 0.25 0.05" type="box" conaffinity="0" contype="0" group="1" rgba="0.2 0.5 0.3 1"/>
+      <geom pos="-0.2 0 0.05" size="0.01 0.25 0.05" type="box" group="0" friction="1 0.005 0.0001" rgba="0.2 0.5 0.3 1"/>
+      <geom pos="-0.2 0 0.05" size="0.01 0.25 0.05" type="box" conaffinity="0" contype="0" group="1" rgba="0.2 0.5 0.3 1"/>
+      <geom pos="0.15 0.2 -0.4" size="0.01 0.4" type="cylinder" conaffinity="0" contype="0" group="1" name="station_bin3_leg1" rgba="0.4 0.4 0.42 1"/>
+      <geom pos="-0.15 0.2 -0.4" size="0.01 0.4" type="cylinder" conaffinity="0" contype="0" group="1" name="station_bin3_leg2" rgba="0.4 0.4 0.42 1"/>
+      <geom pos="-0.15 -0.2 -0.4" size="0.01 0.4" type="cylinder" conaffinity="0" contype="0" group="1" name="station_bin3_leg3" rgba="0.4 0.4 0.42 1"/>
+      <geom pos="0.15 -0.2 -0.4" size="0.01 0.4" type="cylinder" conaffinity="0" contype="0" group="1" name="station_bin3_leg4" rgba="0.4 0.4 0.42 1"/>
+    </body>
+
+    <!-- ===== 流水线传送带 (流向 +y) ===== -->
+    <body name="conveyor" pos="-0.195 0 0">
+      <site name="conveyor_feed" pos="0 -0.88 0.905" size="0.005" rgba="0 0 0 0"/>
+      <geom name="belt_surface" type="box" size="0.12 0.95 0.01" pos="0 0 0.85"
+            rgba="0.16 0.16 0.18 1" friction="0.8 0.005 0.0001" condim="4" group="0"/>
+      <geom name="belt_surface_visual" type="box" size="0.12 0.95 0.01" pos="0 0 0.85"
+            rgba="0.16 0.16 0.18 1" conaffinity="0" contype="0" group="1"/>
+      <geom name="frame_rail_left" type="box" size="0.012 0.97 0.03" pos="-0.13 0 0.815" material="alu_frame" conaffinity="0" contype="0" group="1"/>
+      <geom name="frame_rail_right" type="box" size="0.012 0.97 0.03" pos="0.12 0 0.815" material="alu_frame" conaffinity="0" contype="0" group="1"/>
+      <geom name="belt_guide_left" type="box" size="0.008 0.94 0.012" pos="-0.095 0 0.868" rgba="0.75 0.76 0.78 1" conaffinity="0" contype="0" group="1"/>
+      <geom name="belt_guide_right" type="box" size="0.008 0.94 0.012" pos="0.095 0 0.868" rgba="0.75 0.76 0.78 1" conaffinity="0" contype="0" group="1"/>
+      <geom name="roller_in" type="cylinder" size="0.04 0.11" pos="0 0.95 0.82" quat="0.7071 0 0.7071 0" rgba="0.3 0.3 0.32 1" conaffinity="0" contype="0" group="1"/>
+      <geom name="roller_out" type="cylinder" size="0.04 0.11" pos="0 -0.95 0.82" quat="0.7071 0 0.7071 0" rgba="0.3 0.3 0.32 1" conaffinity="0" contype="0" group="1"/>
+      <geom name="belt_leg1" type="box" size="0.02 0.02 0.42" pos="-0.1 -0.75 0.41" material="alu_frame" conaffinity="0" contype="0" group="1"/>
+      <geom name="belt_leg2" type="box" size="0.02 0.02 0.42" pos="0.1 -0.75 0.41" material="alu_frame" conaffinity="0" contype="0" group="1"/>
+      <geom name="belt_leg3" type="box" size="0.02 0.02 0.42" pos="-0.1 -0.2 0.41" material="alu_frame" conaffinity="0" contype="0" group="1"/>
+      <geom name="belt_leg4" type="box" size="0.02 0.02 0.42" pos="0.1 -0.2 0.41" material="alu_frame" conaffinity="0" contype="0" group="1"/>
+      <geom name="belt_leg5" type="box" size="0.02 0.02 0.42" pos="-0.1 0.4 0.41" material="alu_frame" conaffinity="0" contype="0" group="1"/>
+      <geom name="belt_leg6" type="box" size="0.02 0.02 0.42" pos="0.1 0.4 0.41" material="alu_frame" conaffinity="0" contype="0" group="1"/>
+      <geom name="infeed_chute" type="box" size="0.07 0.02 0.09" pos="0 -1.02 0.95" quat="0.9659 0.2588 0 0" rgba="0.85 0.65 0.1 1" conaffinity="0" contype="0" group="1"/>
+      <geom name="infeed_hopper_left" type="box" size="0.008 0.1 0.07" pos="-0.07 -1.06 1.0" rgba="0.85 0.65 0.1 1" conaffinity="0" contype="0" group="1"/>
+      <geom name="infeed_hopper_right" type="box" size="0.008 0.1 0.07" pos="0.07 -1.06 1.0" rgba="0.85 0.65 0.1 1" conaffinity="0" contype="0" group="1"/>
+      <body name="recycle_bin" pos="0 1.12 0.16">
+        <geom name="rbin_bottom" type="box" size="0.16 0.16 0.01" rgba="0.5 0.45 0.1 1" conaffinity="0" contype="0" group="1"/>
+        <geom name="rbin_wall1" type="box" size="0.16 0.008 0.14" pos="0 0.152 0.14" rgba="0.85 0.65 0.1 1" conaffinity="0" contype="0" group="1"/>
+        <geom name="rbin_wall2" type="box" size="0.16 0.008 0.14" pos="0 -0.152 0.14" rgba="0.85 0.65 0.1 1" conaffinity="0" contype="0" group="1"/>
+        <geom name="rbin_wall3" type="box" size="0.008 0.16 0.14" pos="0.152 0 0.14" rgba="0.85 0.65 0.1 1" conaffinity="0" contype="0" group="1"/>
+        <geom name="rbin_wall4" type="box" size="0.008 0.16 0.14" pos="-0.152 0 0.14" rgba="0.85 0.65 0.1 1" conaffinity="0" contype="0" group="1"/>
+      </body>
+    </body>
+
+    <!-- ===== 三机械臂工位：安全标识与工厂设施 (仅视觉，避免干扰动力学) ===== -->
+    <geom name="station_floor_mark_near" type="box" pos="0.10 -0.62 0.003" size="0.70 0.012 0.002" material="safety_yellow" contype="0" conaffinity="0" group="1"/>
+    <geom name="station_floor_mark_far" type="box" pos="0.10 1.10 0.003" size="0.70 0.012 0.002" material="safety_yellow" contype="0" conaffinity="0" group="1"/>
+    <geom name="station_floor_mark_left" type="box" pos="-0.60 0.24 0.003" size="0.012 0.86 0.002" material="safety_yellow" contype="0" conaffinity="0" group="1"/>
+    <geom name="station_floor_mark_right" type="box" pos="0.80 0.24 0.003" size="0.012 0.86 0.002" material="safety_yellow" contype="0" conaffinity="0" group="1"/>
+
+    <body name="station_safety_frame" pos="0 0 0">
+      <geom name="safety_post_a" type="cylinder" pos="-1.75 -0.64 1.05" size="0.025 1.05" material="safety_yellow" contype="0" conaffinity="0" group="1"/>
+      <geom name="safety_post_b" type="cylinder" pos="-1.75 1.12 1.05" size="0.025 1.05" material="safety_yellow" contype="0" conaffinity="0" group="1"/>
+      <geom name="safety_top_bar" type="box" pos="-1.75 0.24 2.08" size="0.025 0.88 0.025" material="safety_yellow" contype="0" conaffinity="0" group="1"/>
+      <geom name="safety_mid_bar" type="box" pos="-1.75 0.24 1.15" size="0.012 0.88 0.012" material="safety_yellow" contype="0" conaffinity="0" group="1"/>
+      <!-- 车间工具柜与看板 -->
+      <geom name="tool_cabinet_body" type="box" pos="-1.15 0.20 0.48" size="0.28 0.75 0.48" material="cabinet_blue" contype="0" conaffinity="0" group="1"/>
+      <geom name="tool_cabinet_top" type="box" pos="-1.15 0.20 0.98" size="0.30 0.78 0.02" rgba="0.35 0.37 0.40 1" contype="0" conaffinity="0" group="1"/>
+      <geom name="tool_cabinet_door_a" type="box" pos="-0.86 0.05 0.50" size="0.005 0.32 0.38" material="alu_frame" contype="0" conaffinity="0" group="1"/>
+      <geom name="tool_cabinet_door_b" type="box" pos="-0.86 0.40 0.50" size="0.005 0.32 0.38" material="alu_frame" contype="0" conaffinity="0" group="1"/>
+      <geom name="production_board" type="box" pos="0.55 2.08 1.65" size="0.01 0.75 0.35" rgba="0.12 0.25 0.34 1" contype="0" conaffinity="0" group="1"/>
+      <geom name="production_board_header" type="box" pos="0.55 2.08 2.0" size="0.012 0.76 0.03" material="safety_yellow" contype="0" conaffinity="0" group="1"/>
+    </body>
+
+    <light pos="0.5 0 2.0" dir="-0.2 -0.2 -1" specular="0.3 0.3 0.3" directional="true" castshadow="false"/>
+    <light pos="-0.6 0.2 1.6" dir="0.3 -0.2 -1" specular="0.2 0.2 0.2" directional="true" castshadow="false"/>
+    <!-- 三臂工位主视角 (包含全部机械臂与三只料箱) -->
+    <camera mode="fixed" name="frontview" pos="2.3 -1.8 1.8" xyaxes="0.656 0.755 0 -0.237 0.206 0.956"/>
+    <camera mode="fixed" name="birdview" pos="-0.2 0.25 3.2" quat="0.7071 0 0 0.7071"/>
+    <camera mode="fixed" name="agentview" pos="1.6 0.24 1.9" xyaxes="0 1 0 -0.7 0 0.7"/>
+    <camera mode="fixed" name="conveyor_cam" pos="-0.195 0.25 1.4" quat="0.7071 0 0 0.7071"/>
+  </worldbody>
+</mujoco>

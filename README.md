@@ -175,8 +175,11 @@ conda run -n mujoco --no-capture-output python run.py check-env
 # 验证三档带速、回收与补料
 conda run -n mujoco --no-capture-output python run.py verify
 
-# 打开工厂原型的 3D 演示
-conda run -n mujoco --no-capture-output python run.py demo --scene factory --episodes 1
+# 打开三机械臂工厂演示（每臂独立分拣一只罐头）
+conda run -n mujoco --no-capture-output python run.py demo --scene factory --episodes 1 --belt-speed 0.1
+
+# 打开工厂环境内的三机械臂工位（带安全围栏、看板和工具柜）
+conda run -n mujoco --no-capture-output python run.py demo --scene factory_station --episodes 1 --belt-speed 0.1
 
 # 无窗口运行静态分拣并录制最后一回合
 conda run -n mujoco --no-capture-output python run.py demo --scene static --episodes 10 --no-viewer --record
@@ -186,5 +189,5 @@ conda run -n mujoco --no-capture-output python run.py diagnose
 conda run -n mujoco --no-capture-output python run.py reachability
 ```
 
-演示的 `--scene` 可选 `factory` 或 `static`，`--record` 可与窗口模式一起使用。视频写入 `results/pickplace_demo.mp4`。
+演示的 `--scene` 可选 `factory`、`factory_station` 或 `static`。其中 `factory` 和 `factory_station` 使用三机械臂、三罐头和三个目标料箱并行运行现有 PickPlace 策略；`static` 保留单臂静态任务。控制步回放 `trace` 仍使用单臂工厂或静态场景以保持既有记录格式。`--record` 可与窗口模式一起使用，视频写入 `results/pickplace_demo.mp4`。
 
