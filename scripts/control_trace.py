@@ -41,7 +41,7 @@ class ControlTrace:
 
 def run_trace(scene, policies, *, belt_speed=None, seed=0, output=None):
     """Export one recorded episode per strategy from the same initialization."""
-    env = make_demo_env(scene, hard_reset=False, belt_speed=belt_speed, multi_arm=False)
+    env = make_demo_env(scene, hard_reset=False, belt_speed=belt_speed)
     try:
         traces = []
         initial_state = None
