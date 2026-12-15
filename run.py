@@ -18,7 +18,7 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
 
     demo = commands.add_parser("demo", help="运行分拣演示")
-    demo.add_argument("--scene", choices=("factory", "factory_station", "static"), default="factory")
+    demo.add_argument("--scene", choices=("factory", "static"), default="factory")
     demo.add_argument(
         "--policy", choices=POLICY_CHOICES, default="baseline",
         help="抓取策略，baseline-pid 在原状态机上使用 PID，direct-track-pid 只在直接追踪时使用 PID",

@@ -45,6 +45,8 @@
       <geom pos="0 0 0" size="0.2 0.25 0.02" type="box" conaffinity="0" contype="0" group="1" rgba="0.16 0.3 0.5 1"/>
       <geom pos="0 0.25 0.05" size="0.21 0.01 0.05" type="box" group="0" friction="1 0.005 0.0001" rgba="0.16 0.3 0.5 1"/>
       <geom pos="0 0.25 0.05" size="0.21 0.01 0.05" type="box" conaffinity="0" contype="0" group="1" rgba="0.16 0.3 0.5 1"/>
+      <geom pos="0 0 0.05" size="0.2 0.01 0.05" type="box" group="0" friction="1 0.005 0.0001" rgba="0.16 0.3 0.5 1"/>
+      <geom pos="0 0 0.05" size="0.2 0.01 0.05" type="box" conaffinity="0" contype="0" group="1" rgba="0.16 0.3 0.5 1"/>
       <geom pos="0 -0.25 0.05" size="0.21 0.01 0.05" type="box" group="0" friction="1 0.005 0.0001" rgba="0.16 0.3 0.5 1"/>
       <geom pos="0 -0.25 0.05" size="0.21 0.01 0.05" type="box" conaffinity="0" contype="0" group="1" rgba="0.16 0.3 0.5 1"/>
       <geom pos="0.2 0 0.05" size="0.01 0.25 0.05" type="box" group="0" friction="1 0.005 0.0001" rgba="0.16 0.3 0.5 1"/>
@@ -55,24 +57,6 @@
       <geom pos="-0.15 0.2 -0.4" size="0.01 0.4" type="cylinder" conaffinity="0" contype="0" group="1" name="bin2_leg2_visual" rgba="0.4 0.4 0.42 1"/>
       <geom pos="-0.15 -0.2 -0.4" size="0.01 0.4" type="cylinder" conaffinity="0" contype="0" group="1" name="bin2_leg3_visual" rgba="0.4 0.4 0.42 1"/>
       <geom pos="0.15 -0.2 -0.4" size="0.01 0.4" type="cylinder" conaffinity="0" contype="0" group="1" name="bin2_leg4_visual" rgba="0.4 0.4 0.42 1"/>
-    </body>
-
-    <!-- ===== 第三工位成品箱 bin3 (三机械臂装配线目标箱, 绿色工业塑料) ===== -->
-    <body name="bin3" pos="0.1 0.81 0.8">
-      <geom pos="0 0 0" size="0.2 0.25 0.02" type="box" group="0" friction="1 0.005 0.0001" rgba="0.2 0.5 0.3 1"/>
-      <geom pos="0 0 0" size="0.2 0.25 0.02" type="box" conaffinity="0" contype="0" group="1" rgba="0.2 0.5 0.3 1"/>
-      <geom pos="0 0.25 0.05" size="0.21 0.01 0.05" type="box" group="0" friction="1 0.005 0.0001" rgba="0.2 0.5 0.3 1"/>
-      <geom pos="0 0.25 0.05" size="0.21 0.01 0.05" type="box" conaffinity="0" contype="0" group="1" rgba="0.2 0.5 0.3 1"/>
-      <geom pos="0 -0.25 0.05" size="0.21 0.01 0.05" type="box" group="0" friction="1 0.005 0.0001" rgba="0.2 0.5 0.3 1"/>
-      <geom pos="0 -0.25 0.05" size="0.21 0.01 0.05" type="box" conaffinity="0" contype="0" group="1" rgba="0.2 0.5 0.3 1"/>
-      <geom pos="0.2 0 0.05" size="0.01 0.25 0.05" type="box" group="0" friction="1 0.005 0.0001" rgba="0.2 0.5 0.3 1"/>
-      <geom pos="0.2 0 0.05" size="0.01 0.25 0.05" type="box" conaffinity="0" contype="0" group="1" rgba="0.2 0.5 0.3 1"/>
-      <geom pos="-0.2 0 0.05" size="0.01 0.25 0.05" type="box" group="0" friction="1 0.005 0.0001" rgba="0.2 0.5 0.3 1"/>
-      <geom pos="-0.2 0 0.05" size="0.01 0.25 0.05" type="box" conaffinity="0" contype="0" group="1" rgba="0.2 0.5 0.3 1"/>
-      <geom pos="0.15 0.2 -0.4" size="0.01 0.4" type="cylinder" conaffinity="0" contype="0" group="1" name="bin3_leg1_visual" rgba="0.4 0.4 0.42 1"/>
-      <geom pos="-0.15 0.2 -0.4" size="0.01 0.4" type="cylinder" conaffinity="0" contype="0" group="1" name="bin3_leg2_visual" rgba="0.4 0.4 0.42 1"/>
-      <geom pos="-0.15 -0.2 -0.4" size="0.01 0.4" type="cylinder" conaffinity="0" contype="0" group="1" name="bin3_leg3_visual" rgba="0.4 0.4 0.42 1"/>
-      <geom pos="0.15 -0.2 -0.4" size="0.01 0.4" type="cylinder" conaffinity="0" contype="0" group="1" name="bin3_leg4_visual" rgba="0.4 0.4 0.42 1"/>
     </body>
 
     <!-- ===== 工业流水线传送带 (长 1.9m, 纵深方向, 流向 +y) =====

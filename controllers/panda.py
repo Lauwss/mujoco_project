@@ -24,31 +24,21 @@ class ArmState:
 
 
 class PandaArm:
-    def __init__(self, env, robot_index=0):
+    def __init__(self, env):
         self._env = env
-        self.robot_index = int(robot_index)
-        if not 0 <= self.robot_index < len(env.robots):
-            raise IndexError("robot_index is out of range")
-        self._robot = env.robots[self.robot_index]
-        self._prefix = self._robot.robot_model.naming_prefix
-        self.action_start = sum(robot.action_dim for robot in env.robots[:self.robot_index])
-        self.action_dim = self._robot.action_dim
-        self.action_slice = slice(self.action_start, self.action_start + self.action_dim)
 
     def read(self, obs):
-        prefix = self._prefix
         return ArmState(
-            eef_pos=obs[prefix + "eef_pos"].copy(),
-            eef_quat=obs[prefix + "eef_quat"].copy(),
-            joint_pos=obs[prefix + "joint_pos"].copy(),
-            joint_vel=obs[prefix + "joint_vel"].copy(),
-            gripper_qpos=obs[prefix + "gripper_qpos"].copy(),
+            eef_pos=obs["robot0_eef_pos"].copy(),
+            eef_quat=obs["robot0_eef_quat"].copy(),
+            joint_pos=obs["robot0_joint_pos"].copy(),
+            joint_vel=obs["robot0_joint_vel"].copy(),
+            gripper_qpos=obs["robot0_gripper_qpos"].copy(),
         )
 
     def to_action(self, command, state):
-        controller = self._robot.composite_controller.part_controllers["right"]
+        controller = self._env.robots[0].composite_controller.part_controllers["right"]
         low, high = self._env.action_spec
-        low, high = low[self.action_slice], high[self.action_slice]
         if (
             low.shape != (7,)
             or controller.name != "OSC_POSE"
