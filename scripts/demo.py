@@ -15,7 +15,7 @@ PROJ_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJ_ROOT))
 
 from policies.pickplace import PickPlacePolicy
-from simulation.factory import FactoryLinePickPlace
+from simulation.factory import FactoryLinePickPlace, MultiArmFactoryPickPlace
 from simulation.factory_config import FactoryConfig
 from simulation.pickplace import PickPlaceSimulation
 
@@ -36,38 +36,63 @@ def make_static_demo_env(*, camera=False, hard_reset=True):
     )
 
 
-def make_demo_env(scene, *, camera=False, hard_reset=True, belt_speed=None):
+def make_demo_env(scene, *, camera=False, hard_reset=True, belt_speed=None, multi_arm=True):
     if scene == "static":
         if belt_speed is not None:
             raise ValueError("belt_speed applies only to the factory scene")
         return make_static_demo_env(camera=camera, hard_reset=hard_reset)
-    if scene != "factory":
-        raise ValueError("scene must be factory or static")
+    if scene not in {"factory", "factory_station"}:
+        raise ValueError("scene must be factory, factory_station or static")
     config = FactoryConfig()
     if belt_speed is not None:
         config = replace(config, belt_speed=belt_speed)
-    return FactoryLinePickPlace(
-        config=config,
-        has_renderer=False,
-        has_offscreen_renderer=camera,
-        use_camera_obs=camera,
-        camera_names=["frontview"],
-        ignore_done=True,
-        hard_reset=hard_reset,
-    )
+    kwargs = {
+        "config": config,
+        "has_renderer": False,
+        "has_offscreen_renderer": camera,
+        "use_camera_obs": camera,
+        "camera_names": ["frontview"],
+        "ignore_done": True,
+        "hard_reset": hard_reset,
+    }
+    if multi_arm:
+        return MultiArmFactoryPickPlace(scene=scene, **kwargs)
+    if scene != "factory":
+        raise ValueError("factory_station is available only for the multi-arm demo")
+    return FactoryLinePickPlace(**kwargs)
 
 
 def run_episode(
     env, record=False, on_step=None, *, policy=None, policy_factory=PickPlacePolicy,
     max_steps=500, observe_step=None,
 ):
-    """Run a policy and optionally collect images or observe transitions."""
+    """Run one policy per arm and optionally collect images."""
     sim = PickPlaceSimulation(env)
     obs = sim.reset()
-    if policy is None:
-        policy = policy_factory(sim.drop_xy)
     frames = []
     success = False
+
+    if not sim.single_arm:
+        if policy is not None:
+            raise ValueError("multi-arm episodes require policy_factory rather than a single policy")
+        if observe_step is not None:
+            raise ValueError("observe_step is available only for single-arm episodes")
+        policies = [policy_factory(drop_xy) for drop_xy in sim.drop_xys]
+        for step in range(max_steps):
+            commands = [arm_policy.command(arm_obs) for arm_policy, arm_obs in zip(policies, obs)]
+            obs, _, done, _ = sim.step(commands)
+            if on_step is not None:
+                on_step()
+            placed = sim.succeeded()
+            success = placed or success
+            if record and step % 2 == 0:
+                frames.append(obs[0].images["frontview_image"])
+            if done:
+                break
+        return success, frames
+
+    if policy is None:
+        policy = policy_factory(sim.drop_xy)
     for step in range(max_steps):
         before = obs
         previous_state = policy.state if observe_step is not None else None
@@ -144,8 +169,8 @@ def run_demo(
     if episodes < 1:
         raise ValueError("episodes must be positive")
     env = make_demo_env(scene, camera=record, hard_reset=not viewer, belt_speed=belt_speed)
-    if scene == "factory":
-        camera = ([-0.1, 0.0, 0.75], 2.8, 130.0, -30.0)
+    if scene in {"factory", "factory_station"}:
+        camera = ([-0.05, 0.22, 0.80], 3.6, 130.0, -28.0)
         pace = 0.02
     else:
         camera = ([0.0, 0.0, 0.75], 2.5, 90.0, -25.0)
