@@ -7,7 +7,14 @@ import numpy as np
 from robosuite.environments.manipulation.pick_place import PickPlace, PickPlaceCan
 from robosuite.models.objects import CanObject
 
-from envs.factory_scene import STATION_XML_PATH, XML_PATH, load_factory_model
+from envs.factory_scene import (
+    STATION_TABLE_XS,
+    STATION_TABLE_Y,
+    STATION_XML_PATH,
+    XML_PATH,
+    load_factory_model,
+    station_arm_positions,
+)
 from simulation.conveyor import Conveyor
 from simulation.factory_config import FactoryConfig
 
@@ -27,6 +34,14 @@ MULTI_FEED_POSITIONS = (
     (-0.195, -0.58, 0.905),
     (-0.195, 0.02, 0.905),
     (-0.195, 0.62, 0.905),
+)
+# Layout of the reference factory_station scene: pick from its 6 m belt and
+# place into the middle sortbox of each table.
+STATION_BIN_CENTERS = tuple(
+    (x + 0.14, STATION_TABLE_Y, 0.766) for x in STATION_TABLE_XS
+)
+STATION_FEED_POSITIONS = tuple(
+    (x - 0.80, 0.22, 0.891) for x in STATION_TABLE_XS
 )
 
 
@@ -89,6 +104,7 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
     can_names = MULTI_CAN_NAMES
     arm_base_positions = MULTI_ARM_BASE_POSITIONS
     target_bin_centers = MULTI_BIN_CENTERS
+    success_z_limits = (0.82, 0.93)
 
     def __init__(self, belt_speed=None, feed_delay_steps=None, *, config=None, scene="factory", **kwargs):
         config = config or FactoryConfig()
@@ -109,7 +125,17 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
         self.scene = scene
         self.arena_xml_path = STATION_XML_PATH if scene == "factory_station" else XML_PATH
         self.can_names = MULTI_CAN_NAMES
-        self.arm_base_positions = MULTI_ARM_BASE_POSITIONS
+        if scene == "factory_station":
+            self.arm_base_positions = tuple(station_arm_positions())
+            self.target_bin_centers = STATION_BIN_CENTERS
+            feed_positions = STATION_FEED_POSITIONS
+            # The reference sortbox floor is 1.3 cm lower than the factory bin.
+            self.success_z_limits = (0.79, 0.93)
+        else:
+            self.arm_base_positions = MULTI_ARM_BASE_POSITIONS
+            self.target_bin_centers = MULTI_BIN_CENTERS
+            feed_positions = MULTI_FEED_POSITIONS
+            self.success_z_limits = (0.82, 0.93)
 
         robots = kwargs.pop("robots", [self.config.robot] * len(self.can_names))
         if isinstance(robots, str):
@@ -123,7 +149,7 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
             self.config.belt_speed,
             delay_steps,
             can_names=self.can_names,
-            feed_positions=MULTI_FEED_POSITIONS,
+            feed_positions=feed_positions,
         )
         # PickPlaceCan forces one active Can out of robosuite's four standard
         # objects. Call PickPlace directly for three explicitly named cans.
@@ -150,7 +176,7 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
         return bool(
             abs(position[0] - center[0]) <= 0.18
             and abs(position[1] - center[1]) <= 0.23
-            and 0.82 <= position[2] <= 0.93
+            and self.success_z_limits[0] <= position[2] <= self.success_z_limits[1]
         )
 
     def _check_success(self):

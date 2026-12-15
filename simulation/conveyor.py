@@ -45,14 +45,16 @@ class Conveyor:
 
         self._sim.forward()
         belt_id = model.geom_name2id("belt_surface")
-        feed_id = model.site_name2id("conveyor_feed")
         self._belt_center = np.asarray(self._sim.data.geom_xpos[belt_id], dtype=float).copy()
         self._belt_size = np.asarray(model.geom_size[belt_id], dtype=float).copy()
         self._flow_axis = 1 if self._belt_size[1] >= self._belt_size[0] else 0
         self._width_axis = 1 - self._flow_axis
         self._can_line_z = self._belt_center[2] + self._belt_size[2] + CAN_HALF_HEIGHT
         self._belt_end = self._belt_center[self._flow_axis] + self._belt_size[self._flow_axis] + 0.1
-        feed_site = np.asarray(self._sim.data.site_xpos[feed_id], dtype=float).copy()
+        feed_site = None
+        if self._feed_positions is None:
+            feed_id = model.site_name2id("conveyor_feed")
+            feed_site = np.asarray(self._sim.data.site_xpos[feed_id], dtype=float).copy()
 
         self.miss_count = 0
         self._hidden_steps = 0

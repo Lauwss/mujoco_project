@@ -178,7 +178,7 @@ conda run -n mujoco --no-capture-output python run.py verify
 # 打开三机械臂工厂演示（每臂独立分拣一只罐头）
 conda run -n mujoco --no-capture-output python run.py demo --scene factory --episodes 1 --belt-speed 0.1
 
-# 打开工厂环境内的三机械臂工位（带安全围栏、看板和工具柜）
+# 打开参考副本的三机械臂工位（三张分拣台、6 m 传送带、置物架和进料斗）
 conda run -n mujoco --no-capture-output python run.py demo --scene factory_station --episodes 1 --belt-speed 0.1
 
 # 无窗口运行静态分拣并录制最后一回合
