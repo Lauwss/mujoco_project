@@ -91,12 +91,14 @@ conda run -n mujoco --no-capture-output python run.py trace --policy baseline
 | 数据 | 接口及含义 |
 |---|---|
 | 仿真时间 | `obs.time`，单位为秒 |
-| 机械臂状态 | `obs.arm.eef_pos`、`eef_quat`、`joint_pos`、`joint_vel` 和 `gripper_qpos` |
+| 机械臂状态 | `obs.arm.eef_pos`、`eef_quat` 和 `eef_rpy` 都对应世界坐标中的 `grip_site`。位置用米，四元数按 `(x, y, z, w)` 排列，欧拉角用弧度。关节状态为 `joint_pos`、`joint_vel` 和 `gripper_qpos`。 |
 | 罐头状态 | `obs.can_pos`、`can_quat` 和 `can_visible`；关闭物体观测时位置和姿态为 `None` |
 | 场景观测 | `obs.belt_speed`；启用相机观测后，图像位于 `obs.images` |
 | 流水线事件 | `info` 中包含带速、罐头是否在带面，以及发生时的 `conveyor_miss`、`conveyor_fed` |
 
-算法通过 `ArmCommand(target_xyz, gripper)` 提交指令。`target_xyz` 是世界坐标系下的末端目标位置，单位为米。`gripper` 的范围是 -1 到 1，其中 -1 表示张开，+1 表示闭合。`PandaArm` 将目标位置转换成 robosuite 的 OSC_POSE 动作，控制器再计算关节控制量。
+算法通过 `ArmCommand(target_xyz, gripper, target_rpy=...)` 提交指令。`target_xyz` 和可选的 `target_rpy` 指定 `grip_site` 在世界坐标系中的目标位姿。欧拉角顺序为 roll、pitch、yaw，旋转矩阵为 `Rz(yaw) @ Ry(pitch) @ Rx(roll)`。`PandaArm` 将姿态目标转换成 OSC 使用的轴角增量。省略 `target_rpy` 时使用零旋转增量。`gripper` 的范围是 -1 到 1，其中 -1 表示张开，+1 表示闭合。
+
+在 Python 调用策略时可通过 `PickPlaceTuning(target_rpy=...)` 指定姿态目标。外层 `CartesianPID` 处理 XYZ，姿态默认由 OSC 跟踪。两种 PID 策略的 `orientation_pid` 参数可接入外层姿态控制，接口为 `orientation_target(current_xyzw, goal_xyzw, dt)`，返回修正后的世界坐标四元数，并通过 `reset()` 清理状态。回放页面以度显示姿态，记录数据中的欧拉角使用弧度。
 
 ## 场景物理参数
 

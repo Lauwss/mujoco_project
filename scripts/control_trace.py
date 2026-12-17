@@ -22,7 +22,7 @@ class ControlTrace:
     def record(self, before, after, policy, command):
         decision = policy.last_decision
         if self.initial_state is None:
-            self.initial_state = np.r_[before.arm.joint_pos, before.can_pos]
+            self.initial_state = np.r_[before.arm.joint_pos, before.arm.eef_quat, before.can_pos]
             self.grasp_tolerance_mm = round(policy.tuning.grasp_tolerance * 1000, 3)
         self.steps.append({
             "time": round(before.time, 6),
@@ -34,6 +34,12 @@ class ControlTrace:
             "command": millimeters(command.target_xyz),
             "before": millimeters(before.arm.eef_pos),
             "after": millimeters(after.arm.eef_pos),
+            "goalRpy": None if decision.goal_rpy is None else np.asarray(decision.goal_rpy).tolist(),
+            "commandRpy": None if command.target_rpy is None else np.asarray(command.target_rpy).tolist(),
+            "beforeRpy": before.arm.eef_rpy.tolist(),
+            "afterRpy": after.arm.eef_rpy.tolist(),
+            "beforeQuat": before.arm.eef_quat.tolist(),
+            "afterQuat": after.arm.eef_quat.tolist(),
             "object": millimeters(before.can_pos) if before.can_visible else None,
             "visible": bool(before.can_visible),
         })
@@ -68,6 +74,10 @@ def run_trace(scene, policies, *, belt_speed=None, seed=0, output=None):
             "seed": seed,
             "beltSpeed": getattr(env, "belt_speed", None),
             "hz": 1.0 / env.control_timestep,
+            "poseFrame": "world",
+            "orientationSite": "grip_site",
+            "rpyUnit": "rad",
+            "quaternionOrder": "xyzw",
             "runs": traces,
         }
     finally:

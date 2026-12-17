@@ -21,6 +21,7 @@ class PickPlaceTuning:
     grasp_offset: float = -0.005
     grasp_tolerance: float = 0.012
     approach_timeout: int = 100
+    target_rpy: tuple[float, float, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,7 @@ class PickPlaceDecision:
     next_state: str
     goal_xyz: Sequence[float] | np.ndarray
     reason: str | None = None
+    goal_rpy: tuple[float, float, float] | None = None
 
 
 class PickPlacePolicy:
@@ -117,8 +119,9 @@ class PickPlacePolicy:
         else:
             target = [eef[0], eef[1], 1.05] if eef[2] < 1.045 else eef
 
-        self.last_decision = PickPlaceDecision(state, self._state, target, reason)
-        return ArmCommand(target, gripper)
+        target_rpy = self.tuning.target_rpy
+        self.last_decision = PickPlaceDecision(state, self._state, target, reason, target_rpy)
+        return ArmCommand(target, gripper, target_rpy=target_rpy)
 
 
 class DirectTrackPolicy(PickPlacePolicy):

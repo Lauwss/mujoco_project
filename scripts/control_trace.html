@@ -143,7 +143,7 @@
           <p id="run-steps" class="muted"></p>
         </div>
       </div>
-      <table aria-label="选中控制步的世界坐标，单位为毫米">
+      <table id="position-table" aria-label="选中控制步的世界坐标，单位为毫米">
         <thead>
           <tr>
             <th scope="col">位置 (mm)</th>
@@ -154,9 +154,26 @@
         </thead>
         <tbody>
           <tr style="--series:var(--goal)"><th scope="row">任务目标</th><td></td><td></td><td></td></tr>
+          <tr style="--series:var(--command)"><th scope="row">位置指令</th><td></td><td></td><td></td></tr>
           <tr style="--series:var(--actual)"><th scope="row">步初末端 ○</th><td></td><td></td><td></td></tr>
           <tr style="--series:var(--actual)"><th scope="row">步末末端 ●</th><td></td><td></td><td></td></tr>
           <tr style="--series:var(--object)"><th scope="row">物体中心（步初）</th><td></td><td></td><td></td></tr>
+        </tbody>
+      </table>
+      <table id="attitude-table" aria-label="夹爪参考点的世界坐标姿态，单位为度">
+        <thead>
+          <tr>
+            <th scope="col">姿态 (°)</th>
+            <th scope="col">Roll</th>
+            <th scope="col">Pitch</th>
+            <th scope="col">Yaw</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr style="--series:var(--goal)"><th scope="row">任务目标</th><td></td><td></td><td></td></tr>
+          <tr style="--series:var(--command)"><th scope="row">姿态指令</th><td></td><td></td><td></td></tr>
+          <tr style="--series:var(--actual)"><th scope="row">步初末端 ○</th><td></td><td></td><td></td></tr>
+          <tr style="--series:var(--actual)"><th scope="row">步末末端 ●</th><td></td><td></td><td></td></tr>
         </tbody>
       </table>
       <div class="phase">
@@ -187,7 +204,8 @@
     grasp_window_elapsed:"闭爪窗口结束", release_window_elapsed:"松爪窗口结束"};
   const policyNames = {baseline:"原策略", "baseline-pid":"原策略 + PID",
     "direct-track":"直接追踪", "direct-track-pid":"直接追踪 + PID"};
-  const positionCells = Array.from(document.querySelectorAll("tbody td"));
+  const positionCells = Array.from(document.querySelectorAll("#position-table tbody td"));
+  const attitudeCells = Array.from(document.querySelectorAll("#attitude-table tbody td"));
   const canvas = element("chart");
   const context = canvas.getContext("2d");
   const slider = element("step");
@@ -365,9 +383,14 @@
     slider.setAttribute("aria-valuetext", element("step-label").textContent);
     element("prev").disabled = index === 0;
     element("next").disabled = index === rows.length - 1;
-    [...step.goal, ...step.before, ...step.after, ...(step.object ?? [null, null, null])].forEach((value, i) => {
+    [...step.goal, ...step.command, ...step.before, ...step.after, ...(step.object ?? [null, null, null])].forEach((value, i) => {
       positionCells[i].textContent = value === null ? "—" : value.toFixed(2);
     });
+    [step.goalRpy, step.commandRpy, step.beforeRpy, step.afterRpy]
+      .flatMap(value => value ?? [null, null, null])
+      .forEach((value, i) => {
+        attitudeCells[i].textContent = value === null ? "—" : (value * 180 / Math.PI).toFixed(2);
+      });
     const samePhase = row => row.state === step.state && row.visible === step.visible;
     let first = index, last = index;
     while (first > 0 && samePhase(rows[first - 1])) first--;
