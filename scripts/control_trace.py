@@ -1,5 +1,6 @@
 """Record and export the control steps of a single pick-and-place trial."""
 
+from dataclasses import asdict
 import json
 from pathlib import Path
 
@@ -17,13 +18,11 @@ class ControlTrace:
     def __init__(self):
         self.steps = []
         self.initial_state = None
-        self.grasp_tolerance_mm = None
 
     def record(self, before, after, policy, command):
         decision = policy.last_decision
         if self.initial_state is None:
             self.initial_state = np.r_[before.arm.joint_pos, before.arm.eef_quat, before.can_pos]
-            self.grasp_tolerance_mm = round(policy.tuning.grasp_tolerance * 1000, 3)
         self.steps.append({
             "time": round(before.time, 6),
             "end": round(after.time, 6),
@@ -32,6 +31,8 @@ class ControlTrace:
             "reason": decision.reason,
             "goal": millimeters(decision.goal_xyz),
             "command": millimeters(command.target_xyz),
+            "gripper": command.gripper,
+            "graspCheck": None if decision.grasp_check is None else asdict(decision.grasp_check),
             "before": millimeters(before.arm.eef_pos),
             "after": millimeters(after.arm.eef_pos),
             "goalRpy": None if decision.goal_rpy is None else np.asarray(decision.goal_rpy).tolist(),
@@ -66,7 +67,6 @@ def run_trace(scene, policies, *, belt_speed=None, seed=0, output=None):
                 "success": result.outcome == "success",
                 "outcome": OUTCOME_LABELS[result.outcome],
                 "elapsed": round(result.seconds, 6),
-                "graspTolerance": recorder.grasp_tolerance_mm,
                 "steps": recorder.steps,
             })
         data = {
