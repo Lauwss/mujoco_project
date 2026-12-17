@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
-from scripts.benchmark import OUTCOME_LABELS, evaluate_trial
+from scripts.benchmark import OUTCOME_LABELS, evaluate_trial, format_trial_result
 from scripts.demo import RESULTS_DIR, make_demo_env
 
 
@@ -50,6 +50,7 @@ def run_trace(scene, policies, *, belt_speed=None, seed=0, output=None):
             env.rng = np.random.default_rng(seed)
             recorder = ControlTrace()
             result = evaluate_trial(env, factory, on_step=recorder.record)
+            print(f"{name} 回合结果 {format_trial_result(result)}")
             if initial_state is None:
                 initial_state = recorder.initial_state
             elif not np.allclose(initial_state, recorder.initial_state, rtol=0.0, atol=1e-10):

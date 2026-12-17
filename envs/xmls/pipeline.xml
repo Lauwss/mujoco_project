@@ -1,4 +1,4 @@
-<mujoco model="factory_station">
+<mujoco model="pipeline">
   <compiler angle="degree"/>
   <option timestep="0.002" gravity="0 0 -9.81"/>
   <visual>
@@ -69,17 +69,13 @@
       <geom name="leg_-1_1" type="box" pos="-2.7200 0.2600 0.3250" size="0.0350 0.0350 0.3250" material="dark_metal" group="1"/>
       <geom name="leg_1_-1" type="box" pos="3.1200 -0.2600 0.3250" size="0.0350 0.0350 0.3250" material="dark_metal" group="1"/>
       <geom name="leg_1_1" type="box" pos="3.1200 0.2600 0.3250" size="0.0350 0.0350 0.3250" material="dark_metal" group="1"/>
-      <geom name="item_can_box" type="box" pos="-2.4500 0.0200 0.9100" size="0.0500 0.0500 0.0600" material="plastic_blue" group="1"/>
-      <geom name="item_can" type="cylinder" pos="-1.5500 -0.0300 0.9150" size="0.0320 0.0650" material="plastic_orange" group="1"/>
-      <geom name="item_box2" type="box" pos="-0.6000 0.0300 0.9000" size="0.0700 0.0500 0.0500" material="plastic_green" group="1"/>
-      <geom name="item_can2" type="cylinder" pos="0.3500 -0.0200 0.9100" size="0.0280 0.0600" material="plastic_blue" group="1"/>
-      <geom name="item_box3" type="box" pos="2.5000 0.0200 0.9000" size="0.0600 0.0500 0.0500" material="plastic_orange" group="1"/>
     </body>
     <body name="inlet_chute" pos="-3.7900 0 1.4200" euler="0 30.00 0">
-      <geom name="chute_floor" type="box" pos="0.5600 0.0000 0.0000" size="0.5600 0.2200 0.0120" material="metal" group="1"/>
+      <geom name="chute_floor" type="box" pos="0.5600 0.0000 0.0000" size="0.5600 0.2200 0.0120" material="metal" friction="0.15 0.005 0.0001" priority="1" group="1"/>
       <geom name="chute_wall_l" type="box" pos="0.5600 -0.2320 0.0600" size="0.5600 0.0120 0.0600" material="metal" group="1"/>
       <geom name="chute_wall_r" type="box" pos="0.5600 0.2320 0.0600" size="0.5600 0.0120 0.0600" material="metal" group="1"/>
     </body>
+    <site name="pipeline_feed" pos="-3.5600 0.0000 1.3600" size="0.005" rgba="0 0 0 0"/>
       <geom name="chute_leg_-1" type="box" pos="-3.3050 -0.2400 0.5300" size="0.0200 0.0200 0.5300" material="dark_metal" group="1"/>
       <geom name="chute_leg_1" type="box" pos="-3.3050 0.2400 0.5300" size="0.0200 0.0200 0.5300" material="dark_metal" group="1"/>
       <geom name="hopper_bottom" type="box" pos="-3.8300 0.0000 1.4400" size="0.1800 0.2200 0.0120" material="metal" group="1"/>
@@ -101,22 +97,11 @@
       <geom name="table_leg_0_1_-1" type="box" pos="-0.6900 0.4100 0.3575" size="0.0220 0.0220 0.3575" material="dark_metal" group="1"/>
       <geom name="table_leg_0_1_1" type="box" pos="-0.6900 0.8700 0.3575" size="0.0220 0.0220 0.3575" material="dark_metal" group="1"/>
       <geom name="table_shelf_0" type="box" pos="-1.0000 0.6400 0.2800" size="0.3300 0.2500 0.0120" material="metal" group="1"/>
-      <geom name="sortbox_0_0_bottom" type="box" pos="-0.8600 0.4600 0.7580" size="0.0900 0.0750 0.0080" material="plastic_blue" group="1"/>
-      <geom name="sortbox_0_0_y-1" type="box" pos="-0.8600 0.3930 0.7875" size="0.0900 0.0080 0.0375" material="plastic_blue" group="1"/>
-      <geom name="sortbox_0_0_y1" type="box" pos="-0.8600 0.5270 0.7875" size="0.0900 0.0080 0.0375" material="plastic_blue" group="1"/>
-      <geom name="sortbox_0_0_x-1" type="box" pos="-0.9420 0.4600 0.7875" size="0.0080 0.0670 0.0375" material="plastic_blue" group="1"/>
-      <geom name="sortbox_0_0_x1" type="box" pos="-0.7780 0.4600 0.7875" size="0.0080 0.0670 0.0375" material="plastic_blue" group="1"/>
-      <geom name="sortbox_0_1_bottom" type="box" pos="-0.8600 0.6400 0.7580" size="0.0900 0.0750 0.0080" material="plastic_green" group="1"/>
-      <geom name="sortbox_0_1_y-1" type="box" pos="-0.8600 0.5730 0.7875" size="0.0900 0.0080 0.0375" material="plastic_green" group="1"/>
-      <geom name="sortbox_0_1_y1" type="box" pos="-0.8600 0.7070 0.7875" size="0.0900 0.0080 0.0375" material="plastic_green" group="1"/>
-      <geom name="sortbox_0_1_x-1" type="box" pos="-0.9420 0.6400 0.7875" size="0.0080 0.0670 0.0375" material="plastic_green" group="1"/>
-      <geom name="sortbox_0_1_x1" type="box" pos="-0.7780 0.6400 0.7875" size="0.0080 0.0670 0.0375" material="plastic_green" group="1"/>
-      <geom name="sortbox_0_2_bottom" type="box" pos="-0.8600 0.8200 0.7580" size="0.0900 0.0750 0.0080" material="plastic_orange" group="1"/>
-      <geom name="sortbox_0_2_y-1" type="box" pos="-0.8600 0.7530 0.7875" size="0.0900 0.0080 0.0375" material="plastic_orange" group="1"/>
-      <geom name="sortbox_0_2_y1" type="box" pos="-0.8600 0.8870 0.7875" size="0.0900 0.0080 0.0375" material="plastic_orange" group="1"/>
-      <geom name="sortbox_0_2_x-1" type="box" pos="-0.9420 0.8200 0.7875" size="0.0080 0.0670 0.0375" material="plastic_orange" group="1"/>
-      <geom name="sortbox_0_2_x1" type="box" pos="-0.7780 0.8200 0.7875" size="0.0080 0.0670 0.0375" material="plastic_orange" group="1"/>
-      <geom name="table_item_0" type="cylinder" pos="-1.1800 0.6400 0.8100" size="0.0300 0.0600" material="plastic_orange" group="1"/>
+      <geom name="sortbox_0_1_bottom" type="box" pos="-0.8600 0.6400 0.7580" size="0.0900 0.0750 0.0080" material="plastic_blue" group="1"/>
+      <geom name="sortbox_0_1_y-1" type="box" pos="-0.8600 0.5730 0.7875" size="0.0900 0.0080 0.0375" material="plastic_blue" group="1"/>
+      <geom name="sortbox_0_1_y1" type="box" pos="-0.8600 0.7070 0.7875" size="0.0900 0.0080 0.0375" material="plastic_blue" group="1"/>
+      <geom name="sortbox_0_1_x-1" type="box" pos="-0.9420 0.6400 0.7875" size="0.0080 0.0670 0.0375" material="plastic_blue" group="1"/>
+      <geom name="sortbox_0_1_x1" type="box" pos="-0.7780 0.6400 0.7875" size="0.0080 0.0670 0.0375" material="plastic_blue" group="1"/>
     </body>
     <body name="table_1" pos="0 0 0">
       <geom name="table_top_1" type="box" pos="0.9200 0.6400 0.7150" size="0.3600 0.2800 0.0350" material="wood" group="1"/>
@@ -125,22 +110,11 @@
       <geom name="table_leg_1_1_-1" type="box" pos="1.2300 0.4100 0.3575" size="0.0220 0.0220 0.3575" material="dark_metal" group="1"/>
       <geom name="table_leg_1_1_1" type="box" pos="1.2300 0.8700 0.3575" size="0.0220 0.0220 0.3575" material="dark_metal" group="1"/>
       <geom name="table_shelf_1" type="box" pos="0.9200 0.6400 0.2800" size="0.3300 0.2500 0.0120" material="metal" group="1"/>
-      <geom name="sortbox_1_0_bottom" type="box" pos="1.0600 0.4600 0.7580" size="0.0900 0.0750 0.0080" material="plastic_blue" group="1"/>
-      <geom name="sortbox_1_0_y-1" type="box" pos="1.0600 0.3930 0.7875" size="0.0900 0.0080 0.0375" material="plastic_blue" group="1"/>
-      <geom name="sortbox_1_0_y1" type="box" pos="1.0600 0.5270 0.7875" size="0.0900 0.0080 0.0375" material="plastic_blue" group="1"/>
-      <geom name="sortbox_1_0_x-1" type="box" pos="0.9780 0.4600 0.7875" size="0.0080 0.0670 0.0375" material="plastic_blue" group="1"/>
-      <geom name="sortbox_1_0_x1" type="box" pos="1.1420 0.4600 0.7875" size="0.0080 0.0670 0.0375" material="plastic_blue" group="1"/>
       <geom name="sortbox_1_1_bottom" type="box" pos="1.0600 0.6400 0.7580" size="0.0900 0.0750 0.0080" material="plastic_green" group="1"/>
       <geom name="sortbox_1_1_y-1" type="box" pos="1.0600 0.5730 0.7875" size="0.0900 0.0080 0.0375" material="plastic_green" group="1"/>
       <geom name="sortbox_1_1_y1" type="box" pos="1.0600 0.7070 0.7875" size="0.0900 0.0080 0.0375" material="plastic_green" group="1"/>
       <geom name="sortbox_1_1_x-1" type="box" pos="0.9780 0.6400 0.7875" size="0.0080 0.0670 0.0375" material="plastic_green" group="1"/>
       <geom name="sortbox_1_1_x1" type="box" pos="1.1420 0.6400 0.7875" size="0.0080 0.0670 0.0375" material="plastic_green" group="1"/>
-      <geom name="sortbox_1_2_bottom" type="box" pos="1.0600 0.8200 0.7580" size="0.0900 0.0750 0.0080" material="plastic_orange" group="1"/>
-      <geom name="sortbox_1_2_y-1" type="box" pos="1.0600 0.7530 0.7875" size="0.0900 0.0080 0.0375" material="plastic_orange" group="1"/>
-      <geom name="sortbox_1_2_y1" type="box" pos="1.0600 0.8870 0.7875" size="0.0900 0.0080 0.0375" material="plastic_orange" group="1"/>
-      <geom name="sortbox_1_2_x-1" type="box" pos="0.9780 0.8200 0.7875" size="0.0080 0.0670 0.0375" material="plastic_orange" group="1"/>
-      <geom name="sortbox_1_2_x1" type="box" pos="1.1420 0.8200 0.7875" size="0.0080 0.0670 0.0375" material="plastic_orange" group="1"/>
-      <geom name="table_item_1" type="cylinder" pos="0.7400 0.6400 0.8100" size="0.0300 0.0600" material="plastic_orange" group="1"/>
     </body>
     <body name="table_2" pos="0 0 0">
       <geom name="table_top_2" type="box" pos="2.8400 0.6400 0.7150" size="0.3600 0.2800 0.0350" material="wood" group="1"/>
@@ -149,22 +123,11 @@
       <geom name="table_leg_2_1_-1" type="box" pos="3.1500 0.4100 0.3575" size="0.0220 0.0220 0.3575" material="dark_metal" group="1"/>
       <geom name="table_leg_2_1_1" type="box" pos="3.1500 0.8700 0.3575" size="0.0220 0.0220 0.3575" material="dark_metal" group="1"/>
       <geom name="table_shelf_2" type="box" pos="2.8400 0.6400 0.2800" size="0.3300 0.2500 0.0120" material="metal" group="1"/>
-      <geom name="sortbox_2_0_bottom" type="box" pos="2.9800 0.4600 0.7580" size="0.0900 0.0750 0.0080" material="plastic_blue" group="1"/>
-      <geom name="sortbox_2_0_y-1" type="box" pos="2.9800 0.3930 0.7875" size="0.0900 0.0080 0.0375" material="plastic_blue" group="1"/>
-      <geom name="sortbox_2_0_y1" type="box" pos="2.9800 0.5270 0.7875" size="0.0900 0.0080 0.0375" material="plastic_blue" group="1"/>
-      <geom name="sortbox_2_0_x-1" type="box" pos="2.8980 0.4600 0.7875" size="0.0080 0.0670 0.0375" material="plastic_blue" group="1"/>
-      <geom name="sortbox_2_0_x1" type="box" pos="3.0620 0.4600 0.7875" size="0.0080 0.0670 0.0375" material="plastic_blue" group="1"/>
-      <geom name="sortbox_2_1_bottom" type="box" pos="2.9800 0.6400 0.7580" size="0.0900 0.0750 0.0080" material="plastic_green" group="1"/>
-      <geom name="sortbox_2_1_y-1" type="box" pos="2.9800 0.5730 0.7875" size="0.0900 0.0080 0.0375" material="plastic_green" group="1"/>
-      <geom name="sortbox_2_1_y1" type="box" pos="2.9800 0.7070 0.7875" size="0.0900 0.0080 0.0375" material="plastic_green" group="1"/>
-      <geom name="sortbox_2_1_x-1" type="box" pos="2.8980 0.6400 0.7875" size="0.0080 0.0670 0.0375" material="plastic_green" group="1"/>
-      <geom name="sortbox_2_1_x1" type="box" pos="3.0620 0.6400 0.7875" size="0.0080 0.0670 0.0375" material="plastic_green" group="1"/>
-      <geom name="sortbox_2_2_bottom" type="box" pos="2.9800 0.8200 0.7580" size="0.0900 0.0750 0.0080" material="plastic_orange" group="1"/>
-      <geom name="sortbox_2_2_y-1" type="box" pos="2.9800 0.7530 0.7875" size="0.0900 0.0080 0.0375" material="plastic_orange" group="1"/>
-      <geom name="sortbox_2_2_y1" type="box" pos="2.9800 0.8870 0.7875" size="0.0900 0.0080 0.0375" material="plastic_orange" group="1"/>
-      <geom name="sortbox_2_2_x-1" type="box" pos="2.8980 0.8200 0.7875" size="0.0080 0.0670 0.0375" material="plastic_orange" group="1"/>
-      <geom name="sortbox_2_2_x1" type="box" pos="3.0620 0.8200 0.7875" size="0.0080 0.0670 0.0375" material="plastic_orange" group="1"/>
-      <geom name="table_item_2" type="cylinder" pos="2.6600 0.6400 0.8100" size="0.0300 0.0600" material="plastic_orange" group="1"/>
+      <geom name="sortbox_2_1_bottom" type="box" pos="2.9800 0.6400 0.7580" size="0.0900 0.0750 0.0080" material="plastic_orange" group="1"/>
+      <geom name="sortbox_2_1_y-1" type="box" pos="2.9800 0.5730 0.7875" size="0.0900 0.0080 0.0375" material="plastic_orange" group="1"/>
+      <geom name="sortbox_2_1_y1" type="box" pos="2.9800 0.7070 0.7875" size="0.0900 0.0080 0.0375" material="plastic_orange" group="1"/>
+      <geom name="sortbox_2_1_x-1" type="box" pos="2.8980 0.6400 0.7875" size="0.0080 0.0670 0.0375" material="plastic_orange" group="1"/>
+      <geom name="sortbox_2_1_x1" type="box" pos="3.0620 0.6400 0.7875" size="0.0080 0.0670 0.0375" material="plastic_orange" group="1"/>
     </body>
     <body name="shelf" pos="0 0 0">
       <geom name="shelf_side_0" type="box" pos="-3.2000 -2.0500 0.9250" size="0.0200 0.1900 0.9250" material="shelf" group="1"/>
@@ -241,18 +204,18 @@
     <!-- ===== 机械臂基座台面：0.7 m 高、0.50 m 见方，位于每张分拣桌的另一侧（x 负向），中心对准机械臂基座 =====
          位置与 envs/factory_scene.py 里 station_arm_positions() 一一对应 -->
     <body name="arm_pedestal_0" pos="-1.6500 0.6400 0.0000">
-      <geom name="arm_pedestal_0_column" type="box" pos="0 0 0.3500" size="0.2200 0.2200 0.3500" material="metal" group="1"/>
-      <geom name="arm_pedestal_0_plate" type="box" pos="0 0 0.6880" size="0.2500 0.2500 0.0120" material="dark_metal" group="1"/>
+      <geom name="arm_pedestal_0_column" type="box" pos="0 0 0.4750" size="0.2200 0.2200 0.4750" material="metal" group="1"/>
+      <geom name="arm_pedestal_0_plate" type="box" pos="0 0 0.9380" size="0.2500 0.2500 0.0120" material="dark_metal" group="1"/>
       <geom name="arm_pedestal_0_foot" type="box" pos="0 0 0.0120" size="0.2500 0.2500 0.0120" material="dark_metal" group="1"/>
     </body>
     <body name="arm_pedestal_1" pos="0.2700 0.6400 0.0000">
-      <geom name="arm_pedestal_1_column" type="box" pos="0 0 0.3500" size="0.2200 0.2200 0.3500" material="metal" group="1"/>
-      <geom name="arm_pedestal_1_plate" type="box" pos="0 0 0.6880" size="0.2500 0.2500 0.0120" material="dark_metal" group="1"/>
+      <geom name="arm_pedestal_1_column" type="box" pos="0 0 0.4750" size="0.2200 0.2200 0.4750" material="metal" group="1"/>
+      <geom name="arm_pedestal_1_plate" type="box" pos="0 0 0.9380" size="0.2500 0.2500 0.0120" material="dark_metal" group="1"/>
       <geom name="arm_pedestal_1_foot" type="box" pos="0 0 0.0120" size="0.2500 0.2500 0.0120" material="dark_metal" group="1"/>
     </body>
     <body name="arm_pedestal_2" pos="2.1900 0.6400 0.0000">
-      <geom name="arm_pedestal_2_column" type="box" pos="0 0 0.3500" size="0.2200 0.2200 0.3500" material="metal" group="1"/>
-      <geom name="arm_pedestal_2_plate" type="box" pos="0 0 0.6880" size="0.2500 0.2500 0.0120" material="dark_metal" group="1"/>
+      <geom name="arm_pedestal_2_column" type="box" pos="0 0 0.4750" size="0.2200 0.2200 0.4750" material="metal" group="1"/>
+      <geom name="arm_pedestal_2_plate" type="box" pos="0 0 0.9380" size="0.2500 0.2500 0.0120" material="dark_metal" group="1"/>
       <geom name="arm_pedestal_2_foot" type="box" pos="0 0 0.0120" size="0.2500 0.2500 0.0120" material="dark_metal" group="1"/>
     </body>
 

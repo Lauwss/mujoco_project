@@ -10,12 +10,12 @@ from robosuite.models.tasks import ManipulationTask
 
 
 XML_PATH = Path(__file__).resolve().parent / "xmls" / "factory_line_arena.xml"
-STATION_XML_PATH = Path(__file__).resolve().parent / "xmls" / "factory_station.xml"
+STATION_XML_PATH = Path(__file__).resolve().parent / "xmls" / "pipeline.xml"
 
 STATION_TABLE_XS = (-1.00, 0.92, 2.84)
 STATION_TABLE_Y = 0.64
 STATION_ARM_X_OFFSET = -0.62
-STATION_ARM_BASE_HEIGHT = 0.70
+STATION_ARM_BASE_HEIGHT = 0.95
 STATION_CAMERAS = ("front", "side", "top", "overview")
 
 
@@ -40,7 +40,7 @@ def _station_geom_materials():
 def _repair_station_xml(xml_text):
     """Merge the station geometry with robosuite's radian robot models."""
     root = ET.fromstring(xml_text)
-    root.set("model", "factory_station")
+    root.set("model", "pipeline")
     compiler = root.find("compiler")
     if compiler is not None:
         compiler.set("angle", "radian")
@@ -86,7 +86,7 @@ def _repair_station_xml(xml_text):
 
 
 class FactoryBinsArena(Arena):
-    """Load the factory or factory-station geometry declared in XML."""
+    """Load the factory or pipeline geometry declared in XML."""
 
     def __init__(
         self,

@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+import mujoco
 import numpy as np
 
 from controllers.panda import ArmState, PandaArm
@@ -78,28 +79,117 @@ class PickPlaceSimulation:
 
     def reset(self):
         self.last_action = None
-        return self._sample(self.env.reset(), {})
+        obs = self.env.reset()
+        self._setup_contact_geoms()
+        self._previous_grasping = (False,) * len(self.arms)
+        return self._sample(obs, {})
 
-    def step(self, command):
+    def _setup_contact_geoms(self):
+        """Map collision geometry to arms, cans, grasp surfaces, and fixtures."""
+        model = self.env.sim.model
+        body_owners = {
+            model.body_name2id(robot.robot_model.root_body): index
+            for index, robot in enumerate(self.env.robots)
+        }
+        for body in range(1, model.nbody):
+            if body not in body_owners and model.body_parentid[body] in body_owners:
+                body_owners[body] = body_owners[model.body_parentid[body]]
+        self._arm_geoms = {
+            geom: body_owners[body]
+            for geom, body in enumerate(model.geom_bodyid)
+            if body in body_owners
+        }
+        self._can_geoms = {
+            geom: index
+            for index, name in enumerate(self.can_names)
+            for geom in self.env.obj_geom_id[name]
+        }
+        self._finger_geoms = {
+            model.geom_name2id(name)
+            for robot in self.env.robots
+            for group in ("left_finger", "right_finger", "left_fingerpad", "right_fingerpad")
+            for name in robot.gripper["right"].important_geoms[group]
+        }
+
+        self._fixture_geoms = set()
+        for geom, body in enumerate(model.geom_bodyid):
+            name = mujoco.mj_id2name(model._model, mujoco.mjtObj.mjOBJ_GEOM, geom) or ""
+            bin_wall = (
+                model.body_id2name(body) in {"bin1", "bin2", "bin3"}
+                and model.geom_type[geom] == mujoco.mjtGeom.mjGEOM_BOX
+                and model.geom_pos[geom, 2] > 0
+            )
+            sortbox_wall = name.startswith("sortbox_") and not name.endswith("_bottom")
+            if bin_wall or sortbox_wall or name.startswith(("rail_", "frame_rail_", "basket_wall_")):
+                self._fixture_geoms.add(geom)
+
+    def _record_unexpected_contacts(self, grasping, collided):
+        """Accumulate arm indices with a non-grasp contact at this physics step."""
+        data = self.env.sim.data
+        for index in range(data.ncon):
+            contact = data.contact[index]
+            if contact.dist > 0:
+                continue
+            first, second = contact.geom1, contact.geom2
+            if first not in self._arm_geoms:
+                first, second = second, first
+            if first not in self._arm_geoms:
+                continue
+            arm = self._arm_geoms[first]
+            if second in self._arm_geoms:
+                other = self._arm_geoms[second]
+                if other != arm:
+                    collided.update((arm, other))
+            elif second in self._fixture_geoms:
+                collided.add(arm)
+            elif second in self._can_geoms:
+                if self._can_geoms[second] != arm or not grasping[arm] or first not in self._finger_geoms:
+                    collided.add(arm)
+
+    def step(self, command, *, grasping=None):
+        """Advance one control step. Optional grasping flags enable contact reporting."""
         if self.observation is None:
             raise RuntimeError("Call reset() before step()")
         if self.single_arm:
             action = self.arm.to_action(command, self.observation.arm)
-            self.last_action = action.copy()
-            obs, reward, done, info = self.env.step(action)
-            return self._sample(obs, info), reward, done, info
-
-        if not isinstance(command, (list, tuple)):
-            raise ValueError("multi-arm step requires one command per arm")
-        commands = list(command)
-        if len(commands) != len(self.arms):
-            raise ValueError("multi-arm step requires one command per arm")
-        low, high = self.env.action_spec
-        action = np.zeros_like(low, dtype=float)
-        for arm, arm_command, before in zip(self.arms, commands, self.observations):
-            action[arm.action_slice] = arm.to_action(arm_command, before.arm)
+        else:
+            if not isinstance(command, (list, tuple)) or len(command) != len(self.arms):
+                raise ValueError("multi-arm step requires one command per arm")
+            low, _ = self.env.action_spec
+            action = np.zeros_like(low, dtype=float)
+            for arm, arm_command, before in zip(self.arms, command, self.observations):
+                action[arm.action_slice] = arm.to_action(arm_command, before.arm)
         self.last_action = action.copy()
-        obs, reward, done, info = self.env.step(action)
+
+        if grasping is None:
+            self._previous_grasping = (False,) * len(self.arms)
+            obs, reward, done, info = self.env.step(action)
+        else:
+            grasping = tuple(grasping)
+            if len(grasping) != len(self.arms):
+                raise ValueError("grasping requires one flag per arm")
+            collided = set()
+            pre_action = self.env._pre_action
+            had_instance_hook = "_pre_action" in vars(self.env)
+
+            def record_then_act(action, policy_step=False):
+                # The first contact sample precedes the new control command.
+                flags = self._previous_grasping if policy_step else grasping
+                self._record_unexpected_contacts(flags, collided)
+                pre_action(action, policy_step)
+
+            self.env._pre_action = record_then_act
+            try:
+                obs, reward, done, info = self.env.step(action)
+                self._record_unexpected_contacts(grasping, collided)
+            finally:
+                if had_instance_hook:
+                    self.env._pre_action = pre_action
+                else:
+                    del self.env._pre_action
+            self._previous_grasping = grasping
+            info["unexpected_collision_indices"] = tuple(sorted(collided))
+
         return self._sample(obs, info), reward, done, info
 
     def gripper_contacts(self, arm_index=0):

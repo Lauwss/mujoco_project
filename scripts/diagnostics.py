@@ -11,6 +11,7 @@ import numpy as np
 
 from controllers.panda import ArmCommand, PandaArm
 from policies.pickplace import PickPlacePolicy, PickPlaceTuning
+from scripts.benchmark import format_trial_result
 from scripts.demo import make_static_demo_env, run_episode
 from simulation.factory import FactoryLinePickPlace
 from simulation.factory_config import BENCHMARK_BELT_SPEEDS, FactoryConfig
@@ -178,8 +179,10 @@ def diagnose():
             release_height=0.955,
         )
         policy = PickPlacePolicy(env.bin1_pos[:2], tuning)
-        run_episode(env, policy=policy, max_steps=400, observe_step=observe_step)
-        print(f"\n最终: can={np.round(final_can, 3)} success={env._check_success()}")
+        result, _ = run_episode(env, policy=policy, observe_step=observe_step)
+        print(f"\n回合结果 {format_trial_result(result)}")
+        if final_can is not None:
+            print(f"罐头最终位置 {np.round(final_can, 3)}")
     finally:
         env.close()
 

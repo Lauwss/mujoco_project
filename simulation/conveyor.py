@@ -6,10 +6,14 @@ import numpy as np
 CAN_HALF_HEIGHT = 0.041
 HIDE_POS = (10.0, 10.0, 10.0)
 UPRIGHT = (1.0, 0.0, 0.0, 0.0)
+INLET_CAPTURE_DISTANCE = 0.05
+INLET_CLEARANCE = 0.16
+INLET_TRANSIT_SECONDS = 2.0
+CAN_SPACING_MARGIN = 0.02
 
 
 class Conveyor:
-    def __init__(self, belt_speed, feed_delay_steps, *, can_names=None, feed_positions=None):
+    def __init__(self, belt_speed, feed_delay_steps, *, can_names=None, feed_positions=None, inlet_site=None):
         self.belt_speed = float(belt_speed)
         self.feed_delay_steps = int(feed_delay_steps)
         if not np.isfinite(self.belt_speed) or self.belt_speed < 0:
@@ -19,7 +23,10 @@ class Conveyor:
         self.can_names = None if can_names is None else tuple(can_names)
         if feed_positions is not None:
             feed_positions = tuple(np.asarray(p, dtype=float) for p in feed_positions)
+        if inlet_site is not None and feed_positions is not None:
+            raise ValueError("choose a shared inlet or per-can feed positions")
         self._feed_positions = feed_positions
+        self._inlet_site = inlet_site
         self.miss_count = 0
         self._hidden_steps = 0
         self._cans = []
@@ -50,10 +57,11 @@ class Conveyor:
         self._flow_axis = 1 if self._belt_size[1] >= self._belt_size[0] else 0
         self._width_axis = 1 - self._flow_axis
         self._can_line_z = self._belt_center[2] + self._belt_size[2] + CAN_HALF_HEIGHT
+        self._belt_start = self._belt_center[self._flow_axis] - self._belt_size[self._flow_axis]
         self._belt_end = self._belt_center[self._flow_axis] + self._belt_size[self._flow_axis] + 0.1
         feed_site = None
         if self._feed_positions is None:
-            feed_id = model.site_name2id("conveyor_feed")
+            feed_id = model.site_name2id(self._inlet_site or "conveyor_feed")
             feed_site = np.asarray(self._sim.data.site_xpos[feed_id], dtype=float).copy()
 
         self.miss_count = 0
@@ -68,11 +76,18 @@ class Conveyor:
                 "geom_ids": set(env.obj_geom_id[name]),
                 "qpos": slice(*model.get_joint_qpos_addr(can.joints[0])),
                 "qvel": slice(*model.get_joint_qvel_addr(can.joints[0])),
-                "hidden_steps": 0,
+                "hidden_steps": int(self._inlet_site is not None),
                 "feed_pos": feed_pos,
+                "entered_belt": self._inlet_site is None,
+                "radius": can.horizontal_radius if self._inlet_site is not None else 0.0,
             }
             self._cans.append(state)
-            self._relocate_can(state, feed_pos)
+            self._relocate_can(state, HIDE_POS if self._inlet_site is not None else feed_pos)
+
+        if self._inlet_site is not None:
+            self._next_feed_index = 0
+            self._feed_wait_steps = 0
+            self._feed_from_inlet()
 
         # Keep the original single-can attributes for callers that inspect them.
         first = self._cans[0]
@@ -92,6 +107,40 @@ class Conveyor:
     def on_belt_flags(self):
         return tuple(self._can_move_with_belt(state) for state in self._cans)
 
+    def transport_deadlines(self, pickup_starts, control_timestep, max_work_steps):
+        """Return each inlet-to-pickup deadline in seconds since reset."""
+        feed_interval = self.feed_delay_steps * control_timestep
+        if self.belt_speed == 0:
+            return tuple(2 * INLET_TRANSIT_SECONDS + index * feed_interval for index, _ in enumerate(pickup_starts))
+        capture = self._belt_start + INLET_CAPTURE_DISTANCE
+        clearance_seconds = (INLET_CLEARANCE - INLET_CAPTURE_DISTANCE) / self.belt_speed
+        feed_interval = max(feed_interval, INLET_TRANSIT_SECONDS + clearance_seconds)
+        work_window = max_work_steps * control_timestep
+        return tuple(
+            index * (feed_interval + work_window) + 2 * INLET_TRANSIT_SECONDS
+            + (start - capture) / self.belt_speed
+            for index, start in enumerate(pickup_starts)
+        )
+
+    def _feed_from_inlet(self):
+        """Release the next can at the top of the chute when the entrance is clear."""
+        if self._next_feed_index == len(self._cans) or self._feed_wait_steps > 0:
+            return None
+        if self._next_feed_index > 0:
+            previous = self._cans[self._next_feed_index - 1]
+            previous_position = self._sim.data.body_xpos[previous["body_id"], self._flow_axis]
+            if not previous["hidden_steps"] and (
+                not previous["entered_belt"] or previous_position < self._belt_start + INLET_CLEARANCE
+            ):
+                return None
+        index = self._next_feed_index
+        state = self._cans[index]
+        self._relocate_can(state, state["feed_pos"])
+        state["hidden_steps"] = 0
+        self._next_feed_index += 1
+        self._feed_wait_steps = self.feed_delay_steps
+        return index
+
     def _write_pose(self, state, position):
         pose = self._sim.data.qpos[state["qpos"]]
         pose[:3] = position
@@ -106,7 +155,8 @@ class Conveyor:
         position = self._sim.data.body_xpos[state["body_id"]]
         width_margin = self._belt_size[self._width_axis] + 0.02
         return (
-            abs(position[self._width_axis] - self._belt_center[self._width_axis]) < width_margin
+            state["entered_belt"]
+            and abs(position[self._width_axis] - self._belt_center[self._width_axis]) < width_margin
             and abs(position[2] - self._can_line_z) < 0.03
         )
 
@@ -123,15 +173,44 @@ class Conveyor:
         return self._on_belt(state) and not self._gripper_contact(state)
 
     def before_substep(self, timestep):
+        leading = None
         for state in self._cans:
             if state["hidden_steps"] > 0:
                 self._write_pose(state, HIDE_POS)
-            elif self.belt_speed > 0 and self._can_move_with_belt(state):
+            elif not state["entered_belt"]:
+                position = self._chute_exit_pose(state)
+                if position is not None:
+                    self._write_pose(state, position)
+                    state["entered_belt"] = True
+            elif self._on_belt(state):
                 pose = self._sim.data.qpos[state["qpos"]]
-                pose[self._flow_axis] += self.belt_speed * timestep
-                pose[3:] = UPRIGHT
-                # Prevent the integrator from adding linear motion to the belt motion.
-                self._sim.data.qvel[state["qvel"]][:3] = 0.0
+                if self.belt_speed > 0 and not self._gripper_contact(state):
+                    advance = self.belt_speed * timestep
+                    if leading is not None:
+                        lead_x, radius = leading
+                        spacing = radius + state["radius"] + CAN_SPACING_MARGIN
+                        advance = min(advance, max(0.0, lead_x - spacing - pose[self._flow_axis]))
+                    pose[self._flow_axis] += advance
+                    pose[3:] = UPRIGHT
+                    # Prevent the integrator from adding linear motion to the belt motion.
+                    self._sim.data.qvel[state["qvel"]][:3] = 0.0
+                if self._inlet_site is not None and (
+                    abs(pose[self._width_axis] - self._belt_center[self._width_axis]) <= 2 * state["radius"]
+                ):
+                    leading = (pose[self._flow_axis], state["radius"])
+
+    def _chute_exit_pose(self, state):
+        """Return the upright centerline pose after a sliding can reaches the belt."""
+        position = self._sim.data.qpos[state["qpos"]][:3].copy()
+        if position[self._flow_axis] < self._belt_start + INLET_CAPTURE_DISTANCE:
+            return None
+        if abs(position[self._width_axis] - self._belt_center[self._width_axis]) >= 0.03:
+            return None
+        if abs(position[2] - self._can_line_z) >= 0.03:
+            return None
+        position[self._width_axis] = self._belt_center[self._width_axis]
+        position[2] = self._can_line_z
+        return position
 
     def after_control_step(self):
         info = {"belt_speed": self.belt_speed}
@@ -139,15 +218,16 @@ class Conveyor:
         on_belt = []
         for index, state in enumerate(self._cans):
             if state["hidden_steps"] > 0:
-                state["hidden_steps"] -= 1
-                if state["hidden_steps"] == 0:
-                    self._relocate_can(state, state["feed_pos"])
-                    info["conveyor_fed"] = True
+                if self._inlet_site is None:
+                    state["hidden_steps"] -= 1
+                    if state["hidden_steps"] == 0:
+                        self._relocate_can(state, state["feed_pos"])
+                        info["conveyor_fed"] = True
             else:
                 position = self._sim.data.body_xpos[state["body_id"]]
                 if position[2] < 0.75 or position[self._flow_axis] > self._belt_end:
                     self.miss_count += 1
-                    state["hidden_steps"] = self.feed_delay_steps
+                    state["hidden_steps"] = 1 if self._inlet_site is not None else self.feed_delay_steps
                     info["conveyor_miss"] = True
                     info.setdefault("conveyor_miss_indices", []).append(index)
                     if state["hidden_steps"]:
@@ -157,6 +237,13 @@ class Conveyor:
                         info["conveyor_fed"] = True
             visible.append(state["hidden_steps"] == 0)
             on_belt.append(self._can_move_with_belt(state))
+
+        if self._inlet_site is not None:
+            self._feed_wait_steps = max(0, self._feed_wait_steps - 1)
+            fed = self._feed_from_inlet()
+            if fed is not None:
+                visible[fed] = True
+                info["conveyor_fed"] = True
 
         if len(self._cans) == 1:
             info["conveyor_can_visible"] = visible[0]

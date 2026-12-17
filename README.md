@@ -26,8 +26,11 @@
 
 每个策略在 **0.02、0.05、0.10 m/s** 三档带速下分别运行。每档默认跑 8 回合。各策略使用同一组随机种子。每回合从一只罐头上料开始，在成功投放或首次失败时结束。
 
+`benchmark`、`trace`、单臂 `demo` 和 `diagnose` 共用这套回合判定。`trace` 在终端同时打印回合结果和回放保存路径。
+
 - **成功率**。闭爪窗口结束时双侧指垫均接触罐头，之后罐头进入目标料箱，才算成功。分母是该带速下的全部回合。
-- **夹取超时**。在 `DESCEND` 或 `TRACK` 阶段，只有末端距抓取目标小于 12 毫米才进入闭爪。达到步数上限仍未满足条件时，记为接近超时。闭爪窗口结束时，如果双侧指垫没有同时接触罐头，记为闭爪超时。两种超时均记为失败。
+- **夹取超时**。在 `DESCEND` 或 `TRACK` 阶段，只有末端距抓取目标小于策略配置的距离阈值才进入闭爪。达到步数上限仍未满足条件时，记为接近超时。闭爪窗口结束时，如果双侧指垫没有同时接触罐头，记为闭爪超时。两种超时均记为失败。
+- **非抓取碰撞**。闭爪到松爪期间，允许手指和指垫接触本臂负责的罐头。机械臂与罐头的其他接触，以及与围栏、箱壁或另一台机械臂的碰撞，均记为失败。多臂回合中，发生碰撞的机械臂结束作业，其余机械臂继续。
 - **总时长**。用仿真时间记录每个回合从上料到成功或失败的耗时。每档带速汇报全部回合耗时之和，以及成功回合的平均耗时。罐头掉落、离开传送带、松爪窗口结束仍未成功投放，或达到 500 控制步上限时，按失败结束计时。
 
 在项目根目录运行：
@@ -61,13 +64,15 @@ conda run -n mujoco --no-capture-output python run.py trace --policy baseline
 
 ## 当前进度
 
-当前已有单台 Panda 机械臂和单罐头的流水线原型。原型支持传送带输送、漏抓回收、自动补料和 3D 演示。现有抓取策略使用状态机生成末端目标，由 robosuite 的 OSC 控制器执行。
+`factory` 是单臂训练环境，使用一台 Panda 和一只罐头，支持传送带输送、漏抓回收、自动补料和 3D 演示。现有抓取策略使用状态机生成末端目标，由 robosuite 的 OSC 控制器执行。
 
-下一阶段将搭建多机械臂工位，增加多类别混合上料、物体识别和分类投放，再接入 PID 与 MPC 开展对照实验。
+`pipeline` 是多臂测试环境。蓝、绿、橙三只罐头依次从共用送料口沿滑槽进入带面中心线，并随传送带经过三个工位。每台机械臂按罐头身份分工，每张分拣台保留一个同色目标箱。
+
+`pipeline` 分开记录输送等待和作业时间。罐头进入对应机械臂的接件区时开始作业计时，每台臂最多作业 500 控制步。输送时限按带速和到工位的距离计算。三台都有结果后结束回合，并输出各臂及整轮结果。三台都投放成功才算整轮成功。
 
 ## 项目架构
 
-当前控制流程由场景、仿真、机械臂接口和策略组成。每个控制步中，策略读取观测并生成目标；机械臂接口转换指令；仿真执行动作并返回下一帧观测。
+以下是 `factory` 单臂训练环境的控制流程。每个控制步中，策略读取观测并生成目标，机械臂接口转换指令，仿真执行动作并返回下一帧观测。
 
 ```text
 工厂 XML → 场景组装 → FactoryLinePickPlace → MuJoCo 物理仿真
@@ -152,7 +157,7 @@ if (-not (Test-Path -LiteralPath $macros)) {
 
 在项目根目录运行以下命令。`mujoco` 是当前的 Conda 环境名。
 
-工厂仿真使用 Panda、20 Hz 控制频率、0.05 m/s 带速和 3 秒补料间隔。这些参数在 `FactoryConfig` 中定义。演示和后续算法实验使用同一份基准配置。场景几何和接触摩擦在 `envs/xmls/factory_line_arena.xml` 中定义。
+`factory` 训练环境使用 Panda、20 Hz 控制频率、0.05 m/s 带速和 3 秒补料间隔。这些参数在 `FactoryConfig` 中定义。单臂演示、验收和回放共用 `envs/xmls/factory_line_arena.xml` 定义的场景几何和接触摩擦。`pipeline` 的场景定义在 `envs/xmls/pipeline.xml`。
 
 ```python
 from simulation.factory import FactoryLinePickPlace
@@ -175,11 +180,11 @@ conda run -n mujoco --no-capture-output python run.py check-env
 # 验证三档带速、回收与补料
 conda run -n mujoco --no-capture-output python run.py verify
 
-# 打开三机械臂工厂演示（每臂独立分拣一只罐头）
-conda run -n mujoco --no-capture-output python run.py demo --scene factory --episodes 1 --belt-speed 0.1
+# 打开单臂单罐训练环境
+conda run -n mujoco --no-capture-output python run.py demo --scene factory --episodes 1
 
-# 打开参考副本的三机械臂工位（三张分拣台、6 m 传送带、置物架和进料斗）
-conda run -n mujoco --no-capture-output python run.py demo --scene factory_station --episodes 1 --belt-speed 0.1
+# 打开三臂流水线测试环境
+conda run -n mujoco --no-capture-output python run.py demo --scene pipeline --episodes 1 --belt-speed 0.1
 
 # 无窗口运行静态分拣并录制最后一回合
 conda run -n mujoco --no-capture-output python run.py demo --scene static --episodes 10 --no-viewer --record
@@ -189,5 +194,5 @@ conda run -n mujoco --no-capture-output python run.py diagnose
 conda run -n mujoco --no-capture-output python run.py reachability
 ```
 
-演示的 `--scene` 可选 `factory`、`factory_station` 或 `static`。其中 `factory` 和 `factory_station` 使用三机械臂、三罐头和三个目标料箱并行运行现有 PickPlace 策略；`static` 保留单臂静态任务。控制步回放 `trace` 仍使用单臂工厂或静态场景以保持既有记录格式。`--record` 可与窗口模式一起使用，视频写入 `results/pickplace_demo.mp4`。
+演示的 `--scene` 可选 `factory`、`pipeline` 或 `static`。`trace` 支持 `factory` 和 `static`，`benchmark` 和 `verify` 使用 `factory`。`--record` 可与窗口模式一起使用，视频写入 `results/pickplace_demo.mp4`。
 

@@ -11,7 +11,6 @@ from envs.factory_scene import (
     STATION_TABLE_XS,
     STATION_TABLE_Y,
     STATION_XML_PATH,
-    XML_PATH,
     load_factory_model,
     station_arm_positions,
 )
@@ -19,29 +18,10 @@ from simulation.conveyor import Conveyor
 from simulation.factory_config import FactoryConfig
 
 
-MULTI_ARM_BASE_POSITIONS = (
-    (-0.5, -0.40, 0.0),
-    (-0.5, 0.20, 0.0),
-    (-0.5, 0.80, 0.0),
-)
 MULTI_CAN_NAMES = ("Can", "Can1", "Can2")
-MULTI_BIN_CENTERS = (
-    (0.1, -0.25, 0.8),
-    (0.1, 0.28, 0.8),
-    (0.1, 0.81, 0.8),
-)
-MULTI_FEED_POSITIONS = (
-    (-0.195, -0.58, 0.905),
-    (-0.195, 0.02, 0.905),
-    (-0.195, 0.62, 0.905),
-)
-# Layout of the reference factory_station scene: pick from its 6 m belt and
-# place into the middle sortbox of each table.
+STATION_MATERIALS = ("plastic_blue", "plastic_green", "plastic_orange")
 STATION_BIN_CENTERS = tuple(
     (x + 0.14, STATION_TABLE_Y, 0.766) for x in STATION_TABLE_XS
-)
-STATION_FEED_POSITIONS = tuple(
-    (x - 0.80, 0.22, 0.891) for x in STATION_TABLE_XS
 )
 
 
@@ -99,14 +79,16 @@ class FactoryLinePickPlace(PickPlaceCan):
 
 
 class MultiArmFactoryPickPlace(FactoryLinePickPlace):
-    """Three-arm factory line running the existing pick-place policy per arm."""
+    """Three-arm pipeline running the existing pick-place policy per arm."""
 
     can_names = MULTI_CAN_NAMES
-    arm_base_positions = MULTI_ARM_BASE_POSITIONS
-    target_bin_centers = MULTI_BIN_CENTERS
-    success_z_limits = (0.82, 0.93)
+    target_bin_centers = STATION_BIN_CENTERS
+    success_z_limits = (0.79, 0.93)
+    standby_height = 1.15
 
-    def __init__(self, belt_speed=None, feed_delay_steps=None, *, config=None, scene="factory", **kwargs):
+    def __init__(self, belt_speed=None, feed_delay_steps=None, *, config=None, scene="pipeline", **kwargs):
+        if scene != "pipeline":
+            raise ValueError("multi-arm factory requires the pipeline scene")
         config = config or FactoryConfig()
         overrides = {}
         if belt_speed is not None:
@@ -120,22 +102,11 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
                 raise ValueError("feed_delay_steps must be a nonnegative integer")
             overrides["feed_delay_seconds"] = feed_delay_steps / config.control_freq
         self.config = replace(config, **overrides)
-        if scene not in {"factory", "factory_station"}:
-            raise ValueError("scene must be factory or factory_station")
         self.scene = scene
-        self.arena_xml_path = STATION_XML_PATH if scene == "factory_station" else XML_PATH
-        self.can_names = MULTI_CAN_NAMES
-        if scene == "factory_station":
-            self.arm_base_positions = tuple(station_arm_positions())
-            self.target_bin_centers = STATION_BIN_CENTERS
-            feed_positions = STATION_FEED_POSITIONS
-            # The reference sortbox floor is 1.3 cm lower than the factory bin.
-            self.success_z_limits = (0.79, 0.93)
-        else:
-            self.arm_base_positions = MULTI_ARM_BASE_POSITIONS
-            self.target_bin_centers = MULTI_BIN_CENTERS
-            feed_positions = MULTI_FEED_POSITIONS
-            self.success_z_limits = (0.82, 0.93)
+        self.arena_xml_path = STATION_XML_PATH
+        self.arm_base_positions = tuple(station_arm_positions())
+        # Centerline grasp targets verified at these offsets from each arm.
+        self.pickup_ranges = tuple((x - 0.15, x - 0.05) for x, _, _ in self.arm_base_positions)
 
         robots = kwargs.pop("robots", [self.config.robot] * len(self.can_names))
         if isinstance(robots, str):
@@ -149,8 +120,9 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
             self.config.belt_speed,
             delay_steps,
             can_names=self.can_names,
-            feed_positions=feed_positions,
+            inlet_site="pipeline_feed",
         )
+        kwargs.setdefault("ignore_done", True)
         # PickPlaceCan forces one active Can out of robosuite's four standard
         # objects. Call PickPlace directly for three explicitly named cans.
         PickPlace.__init__(
@@ -164,6 +136,10 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
 
     def _construct_objects(self):
         self.objects = [CanObject(name=name) for name in self.can_names]
+        for can, material in zip(self.objects, STATION_MATERIALS):
+            for geom in can.get_obj().iter("geom"):
+                if geom.get("name") in can.visual_geoms:
+                    geom.set("material", material)
 
     def _setup_references(self):
         super()._setup_references()
