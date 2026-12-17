@@ -144,14 +144,25 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
     def _setup_references(self):
         super()._setup_references()
         self.target_bin_placements = np.asarray(self.target_bin_centers, dtype=float)
+        self.sim.forward()
+        model, data = self.sim.model, self.sim.data
+        bounds = []
+        for index in range(len(self.can_names)):
+            prefix = f"sortbox_{index}_1"
+            low_walls = [model.geom_name2id(f"{prefix}_{axis}-1") for axis in ("x", "y")]
+            high_walls = [model.geom_name2id(f"{prefix}_{axis}1") for axis in ("x", "y")]
+            axes = [0, 1]
+            lower = data.geom_xpos[low_walls, axes] + model.geom_size[low_walls, axes]
+            upper = data.geom_xpos[high_walls, axes] - model.geom_size[high_walls, axes]
+            bounds.append((lower, upper))
+        self._target_bin_xy_bounds = np.asarray(bounds)
 
     def _arm_success(self, index):
         name = self.can_names[index]
-        center = self.target_bin_placements[index]
         position = self.sim.data.body_xpos[self.obj_body_id[name]]
+        lower, upper = self._target_bin_xy_bounds[index]
         return bool(
-            abs(position[0] - center[0]) <= 0.18
-            and abs(position[1] - center[1]) <= 0.23
+            np.all((lower < position[:2]) & (position[:2] < upper))
             and self.success_z_limits[0] <= position[2] <= self.success_z_limits[1]
         )
 
