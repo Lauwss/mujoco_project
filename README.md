@@ -26,8 +26,11 @@
 
 每个策略在 **0.02、0.05、0.10 m/s** 三档带速下分别运行。每档默认跑 8 回合。各策略使用同一组随机种子。每回合从一只罐头上料开始，在成功投放或首次失败时结束。
 
+`benchmark`、`trace`、单臂 `demo` 和 `diagnose` 共用这套回合判定。`trace` 在终端同时打印回合结果和回放保存路径。
+
 - **成功率**。闭爪窗口结束时双侧指垫均接触罐头，之后罐头进入目标料箱，才算成功。分母是该带速下的全部回合。
-- **夹取超时**。在 `DESCEND` 或 `TRACK` 阶段，只有末端距抓取目标小于 12 毫米才进入闭爪。达到步数上限仍未满足条件时，记为接近超时。闭爪窗口结束时，如果双侧指垫没有同时接触罐头，记为闭爪超时。两种超时均记为失败。
+- **夹取超时**。在 `DESCEND` 或 `TRACK` 阶段，只有末端距抓取目标小于策略配置的距离阈值才进入闭爪。达到步数上限仍未满足条件时，记为接近超时。闭爪窗口结束时，如果双侧指垫没有同时接触罐头，记为闭爪超时。两种超时均记为失败。
+- **非抓取碰撞**。闭爪到松爪期间，允许手指和指垫接触本臂负责的罐头。机械臂与罐头的其他接触，以及与围栏、箱壁或另一台机械臂的碰撞，均记为失败。多臂回合中，发生碰撞的机械臂结束作业，其余机械臂继续。
 - **总时长**。用仿真时间记录每个回合从上料到成功或失败的耗时。每档带速汇报全部回合耗时之和，以及成功回合的平均耗时。罐头掉落、离开传送带、松爪窗口结束仍未成功投放，或达到 500 控制步上限时，按失败结束计时。
 
 在项目根目录运行：
@@ -61,13 +64,15 @@ conda run -n mujoco --no-capture-output python run.py trace --policy baseline
 
 ## 当前进度
 
-当前已有单台 Panda 机械臂和单罐头的流水线原型。原型支持传送带输送、漏抓回收、自动补料和 3D 演示。现有抓取策略使用状态机生成末端目标，由 robosuite 的 OSC 控制器执行。
+`factory` 是单臂训练环境，使用一台 Panda 和一只罐头，支持传送带输送、漏抓回收、自动补料和 3D 演示。现有抓取策略使用状态机生成末端目标，由 robosuite 的 OSC 控制器执行。
 
-下一阶段将搭建多机械臂工位，增加多类别混合上料、物体识别和分类投放，再接入 PID 与 MPC 开展对照实验。
+`pipeline` 是多臂测试环境。蓝、绿、橙三只罐头依次从共用送料口沿滑槽进入带面中心线，并随传送带经过三个工位。每台机械臂按罐头身份分工，每张分拣台保留一个同色目标箱。
+
+`pipeline` 分开记录输送等待和作业时间。罐头进入对应机械臂的接件区时开始作业计时，每台臂最多作业 500 控制步。输送时限按带速和到工位的距离计算。三台都有结果后结束回合，并输出各臂及整轮结果。三台都投放成功才算整轮成功。
 
 ## 项目架构
 
-当前控制流程由场景、仿真、机械臂接口和策略组成。每个控制步中，策略读取观测并生成目标；机械臂接口转换指令；仿真执行动作并返回下一帧观测。
+以下是 `factory` 单臂训练环境的控制流程。每个控制步中，策略读取观测并生成目标，机械臂接口转换指令，仿真执行动作并返回下一帧观测。
 
 ```text
 工厂 XML → 场景组装 → FactoryLinePickPlace → MuJoCo 物理仿真
@@ -86,12 +91,14 @@ conda run -n mujoco --no-capture-output python run.py trace --policy baseline
 | 数据 | 接口及含义 |
 |---|---|
 | 仿真时间 | `obs.time`，单位为秒 |
-| 机械臂状态 | `obs.arm.eef_pos`、`eef_quat`、`joint_pos`、`joint_vel` 和 `gripper_qpos` |
+| 机械臂状态 | `obs.arm.eef_pos`、`eef_quat` 和 `eef_rpy` 都对应世界坐标中的 `grip_site`。位置用米，四元数按 `(x, y, z, w)` 排列，欧拉角用弧度。关节状态为 `joint_pos`、`joint_vel` 和 `gripper_qpos`。 |
 | 罐头状态 | `obs.can_pos`、`can_quat` 和 `can_visible`；关闭物体观测时位置和姿态为 `None` |
 | 场景观测 | `obs.belt_speed`；启用相机观测后，图像位于 `obs.images` |
 | 流水线事件 | `info` 中包含带速、罐头是否在带面，以及发生时的 `conveyor_miss`、`conveyor_fed` |
 
-算法通过 `ArmCommand(target_xyz, gripper)` 提交指令。`target_xyz` 是世界坐标系下的末端目标位置，单位为米。`gripper` 的范围是 -1 到 1，其中 -1 表示张开，+1 表示闭合。`PandaArm` 将目标位置转换成 robosuite 的 OSC_POSE 动作，控制器再计算关节控制量。
+算法通过 `ArmCommand(target_xyz, gripper, target_rpy=...)` 提交指令。`target_xyz` 和可选的 `target_rpy` 指定 `grip_site` 在世界坐标系中的目标位姿。欧拉角顺序为 roll、pitch、yaw，旋转矩阵为 `Rz(yaw) @ Ry(pitch) @ Rx(roll)`。`PandaArm` 将姿态目标转换成 OSC 使用的轴角增量。省略 `target_rpy` 时使用零旋转增量。`gripper` 的范围是 -1 到 1，其中 -1 表示张开，+1 表示闭合。
+
+在 Python 调用策略时可通过 `PickPlaceTuning(target_rpy=...)` 指定姿态目标。外层 `CartesianPID` 处理 XYZ，姿态默认由 OSC 跟踪。两种 PID 策略的 `orientation_pid` 参数可接入外层姿态控制，接口为 `orientation_target(current_xyzw, goal_xyzw, dt)`，返回修正后的世界坐标四元数，并通过 `reset()` 清理状态。回放页面以度显示姿态，记录数据中的欧拉角使用弧度。
 
 ## 场景物理参数
 
@@ -152,7 +159,7 @@ if (-not (Test-Path -LiteralPath $macros)) {
 
 在项目根目录运行以下命令。`mujoco` 是当前的 Conda 环境名。
 
-工厂仿真使用 Panda、20 Hz 控制频率、0.05 m/s 带速和 3 秒补料间隔。这些参数在 `FactoryConfig` 中定义。演示和后续算法实验使用同一份基准配置。场景几何和接触摩擦在 `envs/xmls/factory_line_arena.xml` 中定义。
+`factory` 训练环境使用 Panda、20 Hz 控制频率、0.05 m/s 带速和 3 秒补料间隔。这些参数在 `FactoryConfig` 中定义。单臂演示、验收和回放共用 `envs/xmls/factory_line_arena.xml` 定义的场景几何和接触摩擦。`pipeline` 的场景定义在 `envs/xmls/pipeline.xml`。
 
 ```python
 from simulation.factory import FactoryLinePickPlace
@@ -175,8 +182,11 @@ conda run -n mujoco --no-capture-output python run.py check-env
 # 验证三档带速、回收与补料
 conda run -n mujoco --no-capture-output python run.py verify
 
-# 打开工厂原型的 3D 演示
+# 打开单臂单罐训练环境
 conda run -n mujoco --no-capture-output python run.py demo --scene factory --episodes 1
+
+# 打开三臂流水线测试环境
+conda run -n mujoco --no-capture-output python run.py demo --scene pipeline --episodes 1 --belt-speed 0.1
 
 # 无窗口运行静态分拣并录制最后一回合
 conda run -n mujoco --no-capture-output python run.py demo --scene static --episodes 10 --no-viewer --record
@@ -186,5 +196,5 @@ conda run -n mujoco --no-capture-output python run.py diagnose
 conda run -n mujoco --no-capture-output python run.py reachability
 ```
 
-演示的 `--scene` 可选 `factory` 或 `static`，`--record` 可与窗口模式一起使用。视频写入 `results/pickplace_demo.mp4`。
+演示的 `--scene` 可选 `factory`、`pipeline` 或 `static`。`trace` 支持 `factory` 和 `static`，`benchmark` 和 `verify` 使用 `factory`。`--record` 可与窗口模式一起使用，视频写入 `results/pickplace_demo.mp4`。
 

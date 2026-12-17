@@ -18,7 +18,7 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
 
     demo = commands.add_parser("demo", help="运行分拣演示")
-    demo.add_argument("--scene", choices=("factory", "static"), default="factory")
+    demo.add_argument("--scene", choices=("factory", "pipeline", "static"), default="factory")
     demo.add_argument(
         "--policy", choices=POLICY_CHOICES, default="baseline",
         help="抓取策略，baseline-pid 在原状态机上使用 PID，direct-track-pid 只在直接追踪时使用 PID",
@@ -48,7 +48,7 @@ def main():
 
     if args.command in ("demo", "benchmark", "trace"):
         if args.command in ("demo", "trace") and args.scene == "static" and args.belt_speed is not None:
-            parser.error("--belt-speed 只适用于工厂场景")
+            parser.error("--belt-speed 适用于带传送带的场景")
         if args.command == "trace" and not 0 <= args.seed < 2**32:
             parser.error("--seed 必须在 0 到 4294967295 之间")
         from policies.baseline_pid import BaselinePIDPolicy
