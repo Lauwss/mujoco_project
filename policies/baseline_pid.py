@@ -18,4 +18,4 @@ class BaselinePIDPolicy(PickPlacePolicy):
             self.pid.reset()
             self._last_task_state = self.state
 
-        return self.pid.pose_target(obs.arm, command)
+        return self._limit_grasp_descent(self.pid.pose_target(obs.arm, command))

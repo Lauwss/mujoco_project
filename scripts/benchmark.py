@@ -114,7 +114,10 @@ def evaluate_trial(env, policy_factory, *, max_steps=500, on_step=None):
                         command = policy.command(observation)
                         if not policy.approach_timed_out:
                             commands.append(command)
-                            grasping[index] = previous_states[index] in GRASP_STATES
+                            grasping[index] = previous_states[index] == "RELEASE" or (
+                                command.gripper > 0.0
+                                and (previous_states[index] in GRASP_STATES or policy.state == "GRASP")
+                            )
                             continue
                         finish(index, "approach_timeout")
             target = observation.arm.eef_pos

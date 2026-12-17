@@ -18,5 +18,4 @@ class DirectTrackPIDPolicy(DirectTrackPolicy):
             self.pid.reset()
             return command
 
-        # The inherited policy tests the distance to the can's true position.
-        return self.pid.pose_target(obs.arm, command)
+        return self._limit_grasp_descent(self.pid.pose_target(obs.arm, command))

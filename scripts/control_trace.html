@@ -84,8 +84,6 @@
   .phase { display: grid; gap: 2px; border-top: 1px solid var(--rule); padding-top: 12px; }
   .error-card { padding: 10px 12px; border: 1px solid var(--rule); border-left: 3px solid var(--goal); border-radius: 6px; background: var(--page); }
   .error-card .metric-value { font-size: 30px; }
-  #tracking-error[data-threshold="above"] { color: var(--axis-x); }
-  #tracking-error[data-threshold="within"] { color: var(--actual); }
   @media (max-width: 820px) {
     .workspace { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   }
@@ -185,7 +183,7 @@
       <div class="error-card">
         <p class="metric-label">步初任务误差</p>
         <p id="tracking-error" class="metric-value" title="步初末端位置与任务目标之间的三维距离"></p>
-        <p id="grasp-threshold" class="muted" hidden></p>
+        <p id="grasp-check" class="muted" hidden></p>
       </div>
     </aside>
   </div>
@@ -201,6 +199,7 @@
     GRASP:"闭合夹爪抓取罐头", LIFT:"抬起罐头", MOVE:"搬运至目标料箱上方", PLACE:"下放至投放位置",
     RELEASE:"松开夹爪投放罐头", DONE:"结束"};
   const reasons = {target_reached:"到达目标", timeout:"该阶段超时", awaiting_feed:"等待补料",
+    grasp_ready:"进入夹持窗口", palm_clearance:"夹掌净空不足",
     grasp_window_elapsed:"闭爪窗口结束", release_window_elapsed:"松爪窗口结束"};
   const policyNames = {baseline:"原策略", "baseline-pid":"原策略 + PID",
     "direct-track":"直接追踪", "direct-track-pid":"直接追踪 + PID"};
@@ -398,16 +397,24 @@
     element("phase-name").textContent = step.visible ? phaseActivities[step.state] : "等待补料";
     element("phase-time").textContent = formatInterval(rows[first].time, rows[last].end);
     const transition = element("phase-transition");
-    transition.hidden = index === rows.length - 1 || step.state === step.next;
-    transition.textContent = transition.hidden ? "" : `下一阶段 ${phases[step.next]}（${reasons[step.reason]}）`;
+    transition.hidden = step.state === step.next && step.reason !== "palm_clearance";
+    transition.textContent = transition.hidden ? "" : step.state === step.next ? reasons[step.reason] :
+      `下一阶段 ${phases[step.next]}（${reasons[step.reason]}）`;
 
     const error = distance(step);
     const errorValue = element("tracking-error");
-    const threshold = element("grasp-threshold");
     errorValue.textContent = step.visible ? `${error.toFixed(2)} mm` : "—";
-    threshold.hidden = !step.visible || (step.state !== "DESCEND" && step.state !== "TRACK");
-    threshold.textContent = threshold.hidden ? "" : `抓取阈值 ${run.graspTolerance} mm`;
-    errorValue.dataset.threshold = threshold.hidden ? "" : error < run.graspTolerance ? "within" : "above";
+    const check = step.graspCheck;
+    const checkLabel = element("grasp-check");
+    checkLabel.hidden = !check;
+    if (check) {
+      const mm = value => `${(value * 1000).toFixed(1)} mm`;
+      const ratio = value => value === null ? "余量不足" : value.toFixed(2);
+      checkLabel.textContent = `高度 ${mm(check.height)}（${ratio(check.height_ratio)}），开合方向 ` +
+        `${mm(check.closing_offset)}（${ratio(check.closing_ratio)}），指垫宽度方向 ` +
+        `${mm(check.pad_width_offset)}（${ratio(check.pad_width_ratio)}）。` +
+        `夹掌净空 ${mm(check.palm_clearance)}，预计最小 ${mm(check.predicted_palm_clearance)}。`;
+    }
     drawChart();
   }
 
