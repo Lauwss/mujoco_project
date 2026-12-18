@@ -14,7 +14,7 @@ from envs.factory_scene import (
     load_factory_model,
     station_arm_positions,
 )
-from simulation.conveyor import Conveyor
+from simulation.conveyor import HIDE_POS, UPRIGHT, Conveyor
 from simulation.factory_config import FactoryConfig
 
 
@@ -85,6 +85,7 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
     target_bin_centers = STATION_BIN_CENTERS
     success_z_limits = (0.79, 0.93)
     standby_height = 1.15
+    bin_capacity = 4
 
     def __init__(self, belt_speed=None, feed_delay_steps=None, *, config=None, scene="pipeline", **kwargs):
         if scene != "pipeline":
@@ -136,16 +137,25 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
 
     def _construct_objects(self):
         self.objects = [CanObject(name=name) for name in self.can_names]
-        for can, material in zip(self.objects, STATION_MATERIALS):
-            for geom in can.get_obj().iter("geom"):
-                if geom.get("name") in can.visual_geoms:
-                    geom.set("material", material)
+        self.stored_cans = [
+            CanObject(name=f"StoredCan{arm}_{slot}")
+            for arm in range(len(self.can_names)) for slot in range(self.bin_capacity)
+        ]
+        for arm, (can, material) in enumerate(zip(self.objects, STATION_MATERIALS)):
+            first = arm * self.bin_capacity
+            for obj in [can, *self.stored_cans[first:first + self.bin_capacity]]:
+                for geom in obj.get_obj().iter("geom"):
+                    if geom.get("name") in obj.visual_geoms:
+                        geom.set("material", material)
 
     def _setup_references(self):
         super()._setup_references()
         self.target_bin_placements = np.asarray(self.target_bin_centers, dtype=float)
         self.sim.forward()
         model, data = self.sim.model, self.sim.data
+        self.stored_can_geom_ids = {
+            model.geom_name2id(name) for can in self.stored_cans for name in can.contact_geoms
+        }
         bounds = []
         for index in range(len(self.can_names)):
             prefix = f"sortbox_{index}_1"
@@ -157,13 +167,64 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
             bounds.append((lower, upper))
         self._target_bin_xy_bounds = np.asarray(bounds)
 
+    def _reset_internal(self):
+        super()._reset_internal()
+        self._bin_counts = [0] * len(self.can_names)
+        for index in range(len(self.can_names)):
+            self._clear_bin(index)
+
+    def _clear_bin(self, index):
+        first = index * self.bin_capacity
+        for slot, can in enumerate(self.stored_cans[first:first + self.bin_capacity]):
+            joint = can.joints[0]
+            parking = np.asarray(HIDE_POS) + [0.2 * slot, 0.2 * (index + 1), 0.0]
+            self.sim.data.set_joint_qpos(joint, np.r_[parking, UPRIGHT])
+            self.sim.data.set_joint_qvel(joint, np.zeros(6))
+        self._bin_counts[index] = 0
+        self.sim.forward()
+
+    def sample_drop_xy(self, index):
+        """Choose a reachable, unoccupied drop point in world metres for one work item."""
+        if self._bin_counts[index] == self.bin_capacity:
+            self._clear_bin(index)
+
+        radius = self.objects[index].horizontal_radius
+        lower, upper = self._target_bin_xy_bounds[index]
+        lower, upper = lower + radius + 0.006, upper - radius - 0.006
+        center = self.target_bin_placements[index, :2]
+        # Four slots leave a gap between cans and keep the wrist near the reachable bin center.
+        slots = center + np.array([[-0.034, -0.058], [0.034, -0.058], [-0.034, 0.058], [0.034, 0.058]])
+        first = index * self.bin_capacity
+        stored = self.stored_cans[first:first + self._bin_counts[index]]
+        occupied = np.asarray([self.sim.data.body_xpos[self.sim.model.body_name2id(can.root_body), :2] for can in stored])
+        for candidates in (slots[np.random.permutation(len(slots))], np.random.uniform(lower, upper, size=(32, 2))):
+            for point in candidates:
+                xy = np.clip(point + np.random.uniform([-0.003, -0.008], [0.003, 0.008]), lower, upper)
+                if not len(occupied) or np.all(np.linalg.norm(occupied - xy, axis=1) >= 2 * radius + 0.008):
+                    return xy
+        return None
+
+    def complete_item(self, index, *, placed, refeed):
+        """Transfer a landed can to storage and retire the active conveyor item."""
+        if placed:
+            archive = self.stored_cans[index * self.bin_capacity + self._bin_counts[index]]
+            source, target = self.objects[index].joints[0], archive.joints[0]
+            self.sim.data.set_joint_qpos(target, self.sim.data.get_joint_qpos(source).copy())
+            self.sim.data.set_joint_qvel(target, self.sim.data.get_joint_qvel(source).copy())
+            self._bin_counts[index] += 1
+        self.conveyor.retire_can(index, refeed=refeed)
+
     def _arm_success(self, index):
         name = self.can_names[index]
         position = self.sim.data.body_xpos[self.obj_body_id[name]]
         lower, upper = self._target_bin_xy_bounds[index]
+        can = self.objects[index]
+        gripper = self.robots[index].gripper["right"]
         return bool(
             np.all((lower < position[:2]) & (position[:2] < upper))
             and self.success_z_limits[0] <= position[2] <= self.success_z_limits[1]
+            and self.check_contact(can, f"sortbox_{index}_1_bottom")
+            and not self.check_contact(gripper, can)
         )
 
     def _check_success(self):

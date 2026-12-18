@@ -1,6 +1,8 @@
 """Observe and control a Panda pick-and-place simulation."""
 
 from dataclasses import dataclass
+from functools import partial
+from typing import Callable
 
 import mujoco
 import numpy as np
@@ -17,6 +19,9 @@ class PickPlaceObservation:
     can_visible: bool | None
     belt_speed: float | None
     images: dict[str, np.ndarray]
+    palm_clearance_at: Callable[[np.ndarray], float] | None = None
+    finger_contact: bool | None = None
+    both_fingerpads_in_contact: bool | None = None
 
 
 class PickPlaceSimulation:
@@ -61,9 +66,29 @@ class PickPlaceSimulation:
 
     def _sample(self, obs, info):
         visible = self._visibility(info)
+        model = self.env.sim.model._model
+        data = self.env.sim.data._data
+        finger_contacts = set()
+        for contact in data.contact[:data.ncon]:
+            can_geom, finger_geom = contact.geom1, contact.geom2
+            if can_geom in self._finger_geoms:
+                can_geom, finger_geom = finger_geom, can_geom
+            index = self._can_geoms.get(can_geom)
+            if index is not None and finger_geom in self._finger_geoms and self._arm_geoms.get(finger_geom) == index:
+                finger_contacts.add(index)
+
         observations = []
         for index, (arm, name) in enumerate(zip(self.arms, self.can_names)):
             can_pos, can_quat = obs.get(name + "_pos"), obs.get(name + "_quat")
+            finger_contact = index in finger_contacts if can_pos is not None else None
+            both_fingerpads = self.gripper_contacts(index)[1] if finger_contact else finger_contact
+            geom_ids = self._palm_can_geoms[index]
+            clearance = None
+            if geom_ids is not None and can_pos is not None and visible[index]:
+                clearance = partial(
+                    self._palm_clearance_at, model, self._clearance_data, geom_ids,
+                    data.geom_xpos[geom_ids], data.geom_xmat[geom_ids],
+                )
             observations.append(PickPlaceObservation(
                 time=self.env.cur_time,
                 arm=arm.read(obs),
@@ -72,6 +97,9 @@ class PickPlaceSimulation:
                 can_visible=visible[index] if can_pos is not None else None,
                 belt_speed=info.get("belt_speed", getattr(self.env, "belt_speed", None)),
                 images={image_name: value for image_name, value in obs.items() if image_name.endswith("_image")},
+                palm_clearance_at=clearance,
+                finger_contact=finger_contact,
+                both_fingerpads_in_contact=both_fingerpads,
             ))
         self.observations = tuple(observations)
         self.observation = observations[0]
@@ -110,8 +138,15 @@ class PickPlaceSimulation:
             for group in ("left_finger", "right_finger", "left_fingerpad", "right_fingerpad")
             for name in robot.gripper["right"].important_geoms[group]
         }
+        self._clearance_data = mujoco.MjData(model._model)
+        self._palm_can_geoms = []
+        for robot, can_name in zip(self.env.robots, self.can_names):
+            palm_name = next((name for name in robot.gripper["right"].contact_geoms if name.endswith("hand_collision")), None)
+            can_ids = self.env.obj_geom_id[can_name]
+            geom_ids = None if palm_name is None or len(can_ids) == 0 else np.array([model.geom_name2id(palm_name), *can_ids])
+            self._palm_can_geoms.append(geom_ids)
 
-        self._fixture_geoms = set()
+        self._fixture_geoms = set(getattr(self.env, "stored_can_geom_ids", ()))
         for geom, body in enumerate(model.geom_bodyid):
             name = mujoco.mj_id2name(model._model, mujoco.mjtObj.mjOBJ_GEOM, geom) or ""
             bin_wall = (
@@ -122,6 +157,15 @@ class PickPlaceSimulation:
             sortbox_wall = name.startswith("sortbox_") and not name.endswith("_bottom")
             if bin_wall or sortbox_wall or name.startswith(("rail_", "frame_rail_", "basket_wall_")):
                 self._fixture_geoms.add(geom)
+
+    @staticmethod
+    def _palm_clearance_at(model, probe, geom_ids, positions, rotations, relative_offset):
+        """Measure signed palm-to-can distance in metres at a relative world XYZ translation."""
+        palm_id, *can_ids = geom_ids
+        probe.geom_xpos[geom_ids] = positions
+        probe.geom_xmat[geom_ids] = rotations
+        probe.geom_xpos[palm_id] += relative_offset
+        return min(mujoco.mj_geomDistance(model, probe, palm_id, can_id, 1.0, None) for can_id in can_ids)
 
     def _record_unexpected_contacts(self, grasping, collided):
         """Accumulate arm indices with a non-grasp contact at this physics step."""

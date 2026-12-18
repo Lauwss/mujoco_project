@@ -1,7 +1,7 @@
 """Pick-and-place policies based on the current can position."""
 
 from dataclasses import dataclass, replace
-from typing import Sequence
+from typing import Callable, Sequence
 
 import numpy as np
 from scipy.spatial.transform import Rotation
@@ -32,7 +32,7 @@ class GraspGripperGeometry:
     pad_half_width: float = 0.008
     minimum_pad_overlap: float = 0.004
     jaw_clearance: float = 0.001
-    palm_clearance: float = 0.002
+    palm_clearance: float = 0.001
 
 
 @dataclass(frozen=True)
@@ -59,6 +59,26 @@ def _palm_clearance(lower, upper, radius, bottom, top):
     return float(max(horizontal, vertical))
 
 
+def _palm_sweep(clearance_at, start_clearance, delta, margin):
+    """Return a clearance lower bound and the safe fraction of a straight translation."""
+    length = np.linalg.norm(delta)
+    if length == 0.0:
+        return start_clearance, float(start_clearance >= margin)
+    samples = int(np.ceil(length / 0.002))
+    spacing = length / samples
+    previous = minimum = start_clearance
+    safe_samples = 0.0
+    for index in range(1, samples + 1):
+        current = clearance_at(delta * (index / samples))
+        # Distance can decrease by at most the distance travelled from either endpoint.
+        segment_minimum = min(previous, current, (previous + current - spacing) / 2.0)
+        minimum = min(minimum, segment_minimum)
+        if safe_samples == index - 1 and previous >= margin:
+            safe_samples += 1.0 if segment_minimum >= margin else min(1.0, (previous - margin) / spacing)
+        previous = current
+    return float(minimum), float(safe_samples / samples)
+
+
 def evaluate_grasp_closure(
     object_geometry: GraspObjectGeometry,
     object_center_xyz: Sequence[float],
@@ -67,12 +87,14 @@ def evaluate_grasp_closure(
     *,
     finger_qpos: Sequence[float],
     relative_stop_delta_xyz: Sequence[float] = (0.0, 0.0, 0.0),
+    palm_clearance_at: Callable[[np.ndarray], float] | None = None,
 ) -> GraspCheck:
     """Check an upright object's grasp window and the palm sweep during stopping.
 
     The Panda pose is world XYZ followed by the grip_site XYZW quaternion.
     The stop delta is the predicted palm displacement relative to the object,
     in world metres, over the stopping horizon with orientation held fixed.
+    An optional distance query measures signed clearance at such a displacement.
     """
     obj, gripper = object_geometry, gripper_geometry
     center = np.asarray(object_center_xyz, dtype=float)
@@ -108,19 +130,25 @@ def evaluate_grasp_closure(
     can_overlap = gripper.minimum_pad_overlap <= 2.0 * min(gripper.pad_half_width, obj.side_contact_half_width)
     width_ratio = abs(pad_width_offset) / width_margin if can_overlap and width_margin > 0.0 else None
 
-    palm_min, palm_max = np.asarray(gripper.palm_min), np.asarray(gripper.palm_max)
-    palm_center = rotation @ ((palm_min + palm_max) / 2.0)
-    palm_half_extent = np.abs(rotation) @ ((palm_max - palm_min) / 2.0)
-    lower = grip_from_object + palm_center - palm_half_extent
-    upper = grip_from_object + palm_center + palm_half_extent
-    clearance = _palm_clearance(lower, upper, obj.radius, obj.bottom, obj.top)
-    predicted = _palm_clearance(
-        lower + np.minimum(stop_delta, 0.0), upper + np.maximum(stop_delta, 0.0),
-        obj.radius, obj.bottom, obj.top,
-    )
-    minimum_grip_z = center[2] + obj.top + gripper.palm_clearance - (
-        palm_center[2] - palm_half_extent[2]
-    )
+    if palm_clearance_at is None:
+        palm_min, palm_max = np.asarray(gripper.palm_min), np.asarray(gripper.palm_max)
+        palm_center = rotation @ ((palm_min + palm_max) / 2.0)
+        palm_half_extent = np.abs(rotation) @ ((palm_max - palm_min) / 2.0)
+        lower = grip_from_object + palm_center - palm_half_extent
+        upper = grip_from_object + palm_center + palm_half_extent
+        clearance = _palm_clearance(lower, upper, obj.radius, obj.bottom, obj.top)
+        predicted = _palm_clearance(
+            lower + np.minimum(stop_delta, 0.0), upper + np.maximum(stop_delta, 0.0),
+            obj.radius, obj.bottom, obj.top,
+        )
+        minimum_grip_z = center[2] + obj.top + gripper.palm_clearance - (
+            palm_center[2] - palm_half_extent[2]
+        )
+    else:
+        clearance = palm_clearance_at(np.zeros(3))
+        predicted, _ = _palm_sweep(palm_clearance_at, clearance, stop_delta, gripper.palm_clearance)
+        # From the measured distance alone, this much vertical travel is safe.
+        minimum_grip_z = pose[2] + gripper.palm_clearance - clearance
     return GraspCheck(
         should_close=bool(
             closing_ratio is not None and width_ratio is not None
@@ -151,6 +179,7 @@ class PickPlaceTuning:
     grasp_stop_seconds: float = 0.10
     grasp_object: GraspObjectGeometry = GraspObjectGeometry()
     grasp_gripper: GraspGripperGeometry = GraspGripperGeometry()
+    grasp_contact_steps: int = 3
 
 
 @dataclass(frozen=True)
@@ -174,9 +203,11 @@ class PickPlacePolicy:
         self.tuning = tuning
         self._state = self._first_state
         self._state_steps = 0
+        self._grasp_contact_steps = 0
         self._previous_can_sample = None
         self._previous_grasp_sample = None
         self._grip_z_floor = None
+        self._grasp_observation = None
         self._approach_steps_before_grasp = 0
         self.last_decision = None
 
@@ -195,6 +226,7 @@ class PickPlacePolicy:
     def _enter(self, state):
         self._state = state
         self._state_steps = 0
+        self._grasp_contact_steps = 0
 
     def _tracking_target(self, can):
         return can + [0.0, 0.0, self.tuning.grasp_offset]
@@ -230,17 +262,42 @@ class PickPlacePolicy:
         result = evaluate_grasp_closure(
             self.tuning.grasp_object, obs.can_pos, self.tuning.grasp_gripper,
             np.r_[obs.arm.eef_pos, obs.arm.eef_quat], finger_qpos=obs.arm.gripper_qpos,
-            relative_stop_delta_xyz=delta,
+            relative_stop_delta_xyz=delta, palm_clearance_at=getattr(obs, "palm_clearance_at", None),
         )
         return result if has_motion_sample else replace(result, should_close=False)
 
     def _limit_grasp_descent(self, command):
-        """Apply the current palm floor to the final Cartesian command."""
-        if self._grip_z_floor is None or command.target_xyz[2] >= self._grip_z_floor:
+        """Limit the final Cartesian target using the current palm geometry."""
+        obs = self._grasp_observation
+        floor = self._grip_z_floor
+        if obs is not None and command.gripper < 0.0:
+            # Aim just inside the top of the grasp band while the fingers are open.
+            low, high = self.tuning.grasp_object.grasp_height
+            entry_height = high - 0.05 * (high - low)
+            entry_z = obs.arm.eef_pos[2] + entry_height - self.last_decision.grasp_check.height
+            floor = entry_z if floor is None else max(floor, entry_z)
+        if floor is not None and command.target_xyz[2] < floor:
+            target = np.array(command.target_xyz, dtype=float, copy=True)
+            target[2] = floor
+            command = replace(command, target_xyz=target)
+
+        if obs is None or command.target_xyz[2] >= obs.arm.eef_pos[2]:
             return command
-        target = np.array(command.target_xyz, dtype=float, copy=True)
-        target[2] = self._grip_z_floor
-        return replace(command, target_xyz=target)
+        eef = obs.arm.eef_pos
+        delta = np.asarray(command.target_xyz) - eef
+        clearance = self.last_decision.grasp_check.palm_clearance
+        margin = self.tuning.grasp_gripper.palm_clearance
+        _, safe_fraction = _palm_sweep(obs.palm_clearance_at, clearance, delta, margin)
+        if safe_fraction == 1.0:
+            return command
+
+        # Keep pursuing the can horizontally while limiting the descent.
+        clipped_delta = delta * safe_fraction
+        adjusted_delta = np.array([*delta[:2], clipped_delta[2]])
+        _, adjusted_fraction = _palm_sweep(obs.palm_clearance_at, clearance, adjusted_delta, margin)
+        if adjusted_fraction == 1.0:
+            return replace(command, target_xyz=eef + adjusted_delta)
+        return replace(command, target_xyz=eef + clipped_delta)
 
     def command(self, obs):
         state = self._state
@@ -250,6 +307,7 @@ class PickPlacePolicy:
             raise ValueError("PickPlacePolicy requires the Can_pos object observation")
 
         self._grip_z_floor = None
+        self._grasp_observation = None
         if not obs.can_visible:
             self._enter(self._first_state)
             self._previous_can_sample = None
@@ -261,6 +319,7 @@ class PickPlacePolicy:
         gripper = -1.0
         reason = None
         grasp_check = None
+        follow_can_during_closure = False
         if state == "HOVER":
             target = can + [0.0, 0.0, self.tuning.hover_offset]
             reached = np.linalg.norm(target - eef) < self.tuning.hover_tolerance
@@ -268,17 +327,26 @@ class PickPlacePolicy:
         elif state in (self._track_state, "GRASP"):
             grasp_check = self._check_grasp(obs)
             target = self._tracking_target(can) if state == self._track_state else eef
-            self._grip_z_floor = grasp_check.minimum_grip_z
+            if getattr(obs, "palm_clearance_at", None) is None:
+                self._grip_z_floor = grasp_check.minimum_grip_z
+            else:
+                self._grasp_observation = obs
             margin = self.tuning.grasp_gripper.palm_clearance
             if grasp_check.predicted_palm_clearance < margin:
-                self._grip_z_floor = max(self._grip_z_floor, eef[2] + margin - grasp_check.predicted_palm_clearance)
+                recovery_z = eef[2] + margin - grasp_check.predicted_palm_clearance
+                self._grip_z_floor = max(self._grip_z_floor, recovery_z) if self._grip_z_floor is not None else recovery_z
                 reason = "palm_clearance"
                 if state == "GRASP":
                     self._enter(self._track_state)
                     self._state_steps = self._approach_steps_before_grasp
             elif state == "GRASP":
                 gripper = 1.0
-                if self._state_steps >= self.tuning.grasp_steps:
+                both_fingerpads = getattr(obs, "both_fingerpads_in_contact", None)
+                self._grasp_contact_steps = self._grasp_contact_steps + 1 if both_fingerpads else 0
+                if both_fingerpads and self._grasp_contact_steps >= self.tuning.grasp_contact_steps:
+                    self._enter("LIFT")
+                    reason = "grasp_contact_confirmed"
+                elif self._state_steps >= self.tuning.grasp_steps:
                     self._enter("LIFT")
                     reason = "grasp_window_elapsed"
             elif grasp_check.should_close:
@@ -289,6 +357,9 @@ class PickPlacePolicy:
                 reason = "grasp_ready"
             if self._state == self._track_state and self._state_steps > self.tuning.approach_timeout:
                 reason = "timeout"
+            follow_can_during_closure = gripper > 0.0 and getattr(obs, "finger_contact", None) is False
+            if follow_can_during_closure:
+                target = np.array([*can[:2], eef[2]])
         elif state == "LIFT":
             lift_xy = can[:2] if self.tuning.track_can_on_lift else eef[:2]
             target = [*lift_xy, 1.08]
@@ -313,11 +384,12 @@ class PickPlacePolicy:
 
         target_rpy = self.tuning.target_rpy
         self.last_decision = PickPlaceDecision(state, self._state, target, reason, target_rpy, grasp_check)
-        if reason == "grasp_ready":
+        if reason == "grasp_ready" and not follow_can_during_closure:
             target = eef
-        if state in ("HOVER", "DESCEND") and self.tuning.horizontal_lookahead_seconds > 0.0:
+        sample_can_motion = state in ("HOVER", "DESCEND") or self._grasp_observation is not None
+        if sample_can_motion and self.tuning.horizontal_lookahead_seconds > 0.0:
             offset_xy = self._horizontal_tracking_offset(obs)
-            if state == "DESCEND" and gripper < 0 and offset_xy is not None:
+            if offset_xy is not None and ((state == "DESCEND" and gripper < 0) or follow_can_during_closure):
                 target = target + [*offset_xy, 0.0]
         return self._limit_grasp_descent(ArmCommand(target, gripper, target_rpy=target_rpy))
 

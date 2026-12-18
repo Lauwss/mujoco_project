@@ -146,7 +146,7 @@ def load_factory_model(env):
     env.model = ManipulationTask(
         mujoco_arena=arena,
         mujoco_robots=[robot.robot_model for robot in env.robots],
-        mujoco_objects=env.objects,
+        mujoco_objects=[*env.objects, *getattr(env, "stored_cans", ())],
     )
     if xml_path == STATION_XML_PATH.resolve() and _repair_station_xml not in env._xml_processors:
         env._xml_processors.insert(0, _repair_station_xml)

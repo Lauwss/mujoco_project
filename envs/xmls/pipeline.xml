@@ -97,11 +97,11 @@
       <geom name="table_leg_0_1_-1" type="box" pos="-0.6900 0.4100 0.3575" size="0.0220 0.0220 0.3575" material="dark_metal" group="1"/>
       <geom name="table_leg_0_1_1" type="box" pos="-0.6900 0.8700 0.3575" size="0.0220 0.0220 0.3575" material="dark_metal" group="1"/>
       <geom name="table_shelf_0" type="box" pos="-1.0000 0.6400 0.2800" size="0.3300 0.2500 0.0120" material="metal" group="1"/>
-      <geom name="sortbox_0_1_bottom" type="box" pos="-0.8600 0.6400 0.7580" size="0.0900 0.0750 0.0080" material="plastic_blue" group="1"/>
-      <geom name="sortbox_0_1_y-1" type="box" pos="-0.8600 0.5730 0.7875" size="0.0900 0.0080 0.0375" material="plastic_blue" group="1"/>
-      <geom name="sortbox_0_1_y1" type="box" pos="-0.8600 0.7070 0.7875" size="0.0900 0.0080 0.0375" material="plastic_blue" group="1"/>
-      <geom name="sortbox_0_1_x-1" type="box" pos="-0.9420 0.6400 0.7875" size="0.0080 0.0670 0.0375" material="plastic_blue" group="1"/>
-      <geom name="sortbox_0_1_x1" type="box" pos="-0.7780 0.6400 0.7875" size="0.0080 0.0670 0.0375" material="plastic_blue" group="1"/>
+      <geom name="sortbox_0_1_bottom" type="box" pos="-0.8600 0.6400 0.7580" size="0.0900 0.1200 0.0080" material="plastic_blue" group="1"/>
+      <geom name="sortbox_0_1_y-1" type="box" pos="-0.8600 0.5280 0.7875" size="0.0900 0.0080 0.0375" material="plastic_blue" group="1"/>
+      <geom name="sortbox_0_1_y1" type="box" pos="-0.8600 0.7520 0.7875" size="0.0900 0.0080 0.0375" material="plastic_blue" group="1"/>
+      <geom name="sortbox_0_1_x-1" type="box" pos="-0.9420 0.6400 0.7875" size="0.0080 0.1120 0.0375" material="plastic_blue" group="1"/>
+      <geom name="sortbox_0_1_x1" type="box" pos="-0.7780 0.6400 0.7875" size="0.0080 0.1120 0.0375" material="plastic_blue" group="1"/>
     </body>
     <body name="table_1" pos="0 0 0">
       <geom name="table_top_1" type="box" pos="0.9200 0.6400 0.7150" size="0.3600 0.2800 0.0350" material="wood" group="1"/>
@@ -110,11 +110,11 @@
       <geom name="table_leg_1_1_-1" type="box" pos="1.2300 0.4100 0.3575" size="0.0220 0.0220 0.3575" material="dark_metal" group="1"/>
       <geom name="table_leg_1_1_1" type="box" pos="1.2300 0.8700 0.3575" size="0.0220 0.0220 0.3575" material="dark_metal" group="1"/>
       <geom name="table_shelf_1" type="box" pos="0.9200 0.6400 0.2800" size="0.3300 0.2500 0.0120" material="metal" group="1"/>
-      <geom name="sortbox_1_1_bottom" type="box" pos="1.0600 0.6400 0.7580" size="0.0900 0.0750 0.0080" material="plastic_green" group="1"/>
-      <geom name="sortbox_1_1_y-1" type="box" pos="1.0600 0.5730 0.7875" size="0.0900 0.0080 0.0375" material="plastic_green" group="1"/>
-      <geom name="sortbox_1_1_y1" type="box" pos="1.0600 0.7070 0.7875" size="0.0900 0.0080 0.0375" material="plastic_green" group="1"/>
-      <geom name="sortbox_1_1_x-1" type="box" pos="0.9780 0.6400 0.7875" size="0.0080 0.0670 0.0375" material="plastic_green" group="1"/>
-      <geom name="sortbox_1_1_x1" type="box" pos="1.1420 0.6400 0.7875" size="0.0080 0.0670 0.0375" material="plastic_green" group="1"/>
+      <geom name="sortbox_1_1_bottom" type="box" pos="1.0600 0.6400 0.7580" size="0.0900 0.1200 0.0080" material="plastic_green" group="1"/>
+      <geom name="sortbox_1_1_y-1" type="box" pos="1.0600 0.5280 0.7875" size="0.0900 0.0080 0.0375" material="plastic_green" group="1"/>
+      <geom name="sortbox_1_1_y1" type="box" pos="1.0600 0.7520 0.7875" size="0.0900 0.0080 0.0375" material="plastic_green" group="1"/>
+      <geom name="sortbox_1_1_x-1" type="box" pos="0.9780 0.6400 0.7875" size="0.0080 0.1120 0.0375" material="plastic_green" group="1"/>
+      <geom name="sortbox_1_1_x1" type="box" pos="1.1420 0.6400 0.7875" size="0.0080 0.1120 0.0375" material="plastic_green" group="1"/>
     </body>
     <body name="table_2" pos="0 0 0">
       <geom name="table_top_2" type="box" pos="2.8400 0.6400 0.7150" size="0.3600 0.2800 0.0350" material="wood" group="1"/>
@@ -123,11 +123,11 @@
       <geom name="table_leg_2_1_-1" type="box" pos="3.1500 0.4100 0.3575" size="0.0220 0.0220 0.3575" material="dark_metal" group="1"/>
       <geom name="table_leg_2_1_1" type="box" pos="3.1500 0.8700 0.3575" size="0.0220 0.0220 0.3575" material="dark_metal" group="1"/>
       <geom name="table_shelf_2" type="box" pos="2.8400 0.6400 0.2800" size="0.3300 0.2500 0.0120" material="metal" group="1"/>
-      <geom name="sortbox_2_1_bottom" type="box" pos="2.9800 0.6400 0.7580" size="0.0900 0.0750 0.0080" material="plastic_orange" group="1"/>
-      <geom name="sortbox_2_1_y-1" type="box" pos="2.9800 0.5730 0.7875" size="0.0900 0.0080 0.0375" material="plastic_orange" group="1"/>
-      <geom name="sortbox_2_1_y1" type="box" pos="2.9800 0.7070 0.7875" size="0.0900 0.0080 0.0375" material="plastic_orange" group="1"/>
-      <geom name="sortbox_2_1_x-1" type="box" pos="2.8980 0.6400 0.7875" size="0.0080 0.0670 0.0375" material="plastic_orange" group="1"/>
-      <geom name="sortbox_2_1_x1" type="box" pos="3.0620 0.6400 0.7875" size="0.0080 0.0670 0.0375" material="plastic_orange" group="1"/>
+      <geom name="sortbox_2_1_bottom" type="box" pos="2.9800 0.6400 0.7580" size="0.0900 0.1200 0.0080" material="plastic_orange" group="1"/>
+      <geom name="sortbox_2_1_y-1" type="box" pos="2.9800 0.5280 0.7875" size="0.0900 0.0080 0.0375" material="plastic_orange" group="1"/>
+      <geom name="sortbox_2_1_y1" type="box" pos="2.9800 0.7520 0.7875" size="0.0900 0.0080 0.0375" material="plastic_orange" group="1"/>
+      <geom name="sortbox_2_1_x-1" type="box" pos="2.8980 0.6400 0.7875" size="0.0080 0.1120 0.0375" material="plastic_orange" group="1"/>
+      <geom name="sortbox_2_1_x1" type="box" pos="3.0620 0.6400 0.7875" size="0.0080 0.1120 0.0375" material="plastic_orange" group="1"/>
     </body>
     <body name="shelf" pos="0 0 0">
       <geom name="shelf_side_0" type="box" pos="-3.2000 -2.0500 0.9250" size="0.0200 0.1900 0.9250" material="shelf" group="1"/>

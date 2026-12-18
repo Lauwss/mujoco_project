@@ -2,7 +2,7 @@
 
 import sys
 import time
-from contextlib import closing
+from contextlib import closing, nullcontext
 from dataclasses import replace
 from pathlib import Path
 
@@ -64,7 +64,7 @@ def make_demo_env(scene, *, camera=False, hard_reset=True, belt_speed=None, mult
 
 def run_episode(
     env, record=False, on_step=None, *, policy=None, policy_factory=PickPlacePolicy,
-    max_steps=500, observe_step=None,
+    max_steps=500, observe_step=None, cycles=1, should_continue=None, frame_writer=None,
 ):
     """Return the trial result and any recorded frames."""
     frames = []
@@ -83,17 +83,23 @@ def run_episode(
             observe_step(step, before, after, active_policy.last_decision.state, active_policy.state)
         if record and step % 2 == 0:
             observation = after[0] if isinstance(after, tuple) else after
-            frames.append(observation.images["frontview_image"])
+            frame = observation.images["frontview_image"]
+            if frame_writer is None:
+                frames.append(frame)
+            else:
+                frame_writer.append_data(frame)
         step += 1
 
     def make_policy(drop_xy):
         return policy if policy is not None else policy_factory(drop_xy)
 
-    result = evaluate_trial(env, make_policy, max_steps=max_steps, on_step=capture_step)
+    result = evaluate_trial(
+        env, make_policy, max_steps=max_steps, on_step=capture_step, cycles=cycles, should_continue=should_continue,
+    )
     return result, frames
 
 
-def run_viewer(env, episodes, *, camera, pace, record=False, policy_factory=PickPlacePolicy):
+def run_viewer(env, episodes, *, camera, pace, record=False, policy_factory=PickPlacePolicy, cycles=1):
     """Run the shared interactive demo. A soft reset preserves the viewer's model."""
     try:
         env.reset()
@@ -107,28 +113,38 @@ def run_viewer(env, episodes, *, camera, pace, record=False, policy_factory=Pick
             viewer.sync()
 
             def render_step():
-                viewer.sync()
-                time.sleep(pace)
+                if viewer.is_running():
+                    viewer.sync()
+                    time.sleep(pace)
 
             successes = 0
             for episode in range(episodes):
                 if not viewer.is_running():
                     break
                 save_video = record and episode == episodes - 1
-                result, frames = run_episode(
-                    env, record=save_video, on_step=render_step, policy_factory=policy_factory,
-                )
                 if save_video:
-                    save_recording(frames)
+                    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+                    recording = imageio.get_writer(RESULTS_DIR / "pickplace_demo.mp4", fps=10, quality=8)
+                else:
+                    recording = nullcontext()
+                with recording as writer:
+                    result, _ = run_episode(
+                        env, record=save_video, on_step=render_step, policy_factory=policy_factory,
+                        cycles=cycles, should_continue=viewer.is_running, frame_writer=writer,
+                    )
                 successes += result.outcome == "success"
                 summary = format_trial_result(result)
                 misses = getattr(env, "miss_count", None)
                 if misses is not None:
                     summary += f" (本回合漏抓 {misses})"
                 print(f"回合 {episode + 1}/{episodes}: {summary}")
+                if not viewer.is_running():
+                    break
                 if episode < episodes - 1:
                     input("按回车开始下一回合...")
 
+            if not viewer.is_running():
+                return
             print(f"总成功率: {successes}/{episodes}")
             print("窗口保持打开，可拖动旋转或缩放。关闭窗口即退出。")
             zero_action = np.zeros_like(env.action_spec[0])
@@ -144,11 +160,17 @@ def run_viewer(env, episodes, *, camera, pace, record=False, policy_factory=Pick
 
 def run_demo(
     scene="factory", episodes=1, *, viewer=True, record=False, belt_speed=None,
-    policy_factory=PickPlacePolicy,
+    policy_factory=PickPlacePolicy, cycles=None,
 ):
     """运行分拣演示。录像保存最后一个回合。"""
     if episodes < 1:
         raise ValueError("episodes must be positive")
+    if scene != "pipeline":
+        if cycles is not None:
+            raise ValueError("cycles applies only to pipeline")
+        cycles = 1
+    elif cycles is None and not viewer:
+        cycles = 3
     env = make_demo_env(scene, camera=record, hard_reset=not viewer, belt_speed=belt_speed)
     if scene == "factory":
         camera = ([-0.1, 0.0, 0.75], 2.8, 130.0, -30.0)
@@ -161,14 +183,14 @@ def run_demo(
         pace = 0.05
 
     if viewer:
-        run_viewer(env, episodes, camera=camera, pace=pace, record=record, policy_factory=policy_factory)
+        run_viewer(env, episodes, camera=camera, pace=pace, record=record, policy_factory=policy_factory, cycles=cycles)
         return
 
     try:
         successes = 0
         for episode in range(episodes):
             save_video = record and episode == episodes - 1
-            result, frames = run_episode(env, record=save_video, policy_factory=policy_factory)
+            result, frames = run_episode(env, record=save_video, policy_factory=policy_factory, cycles=cycles)
             successes += result.outcome == "success"
             print(f"回合 {episode + 1}/{episodes}: {format_trial_result(result)}")
             if save_video:
