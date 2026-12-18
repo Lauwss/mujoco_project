@@ -118,4 +118,4 @@ class BaselinePIDPolicy(PickPlacePolicy):
             self.pid.max_speed = CartesianPID.max_speed
 
         target = self.pid.position_target(obs.arm.eef_pos, command.target_xyz)
-        return ArmCommand(target, command.gripper)
+        return ArmCommand(target, command.gripper, target_rpy=command.target_rpy)

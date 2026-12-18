@@ -24,6 +24,9 @@ class PickPlaceTuning:
     grasp_offset: float = -0.005
     grasp_tolerance: float = 0.012
     approach_timeout: int = 100
+    # 世界坐标系抓取姿态目标（roll, pitch, yaw，弧度）。None 表示不启用姿态通道，
+    # OSC 保持零旋转增量，夹爪姿态只由接触反力决定（会一直被顶斜/朝下）。
+    target_rpy: tuple[float, float, float] | None = None
     # 基类默认 0：HOVER/DESCEND 路线不需要横向闸门。direct 路线在
     # ``DirectTrackPolicy.default_tuning()`` 里显式打开，作为“已对齐”的判定线，
     # 由该策略的斜向锥改写为连续降高，不做高度冻结。
@@ -150,7 +153,7 @@ class PickPlacePolicy:
             target = [eef[0], eef[1], 1.05] if eef[2] < 1.045 else eef
 
         self.last_decision = PickPlaceDecision(state, self._state, target, reason)
-        return ArmCommand(target, gripper)
+        return ArmCommand(target, gripper, target_rpy=self.tuning.target_rpy)
 
 
 class DirectTrackPolicy(PickPlacePolicy):
@@ -248,5 +251,5 @@ class DirectTrackPolicy(PickPlacePolicy):
             self.pid.reset()
             return command
         target = self.pid.position_target(obs.arm.eef_pos, command.target_xyz)
-        return ArmCommand(target, command.gripper)
+        return ArmCommand(target, command.gripper, target_rpy=command.target_rpy)
 
