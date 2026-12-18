@@ -1,5 +1,7 @@
 """Position-driven conveyor and can feed cycle."""
 
+from collections import deque
+
 import numpy as np
 
 
@@ -85,7 +87,8 @@ class Conveyor:
             self._relocate_can(state, HIDE_POS if self._inlet_site is not None else feed_pos)
 
         if self._inlet_site is not None:
-            self._next_feed_index = 0
+            self._inlet_queue = deque(range(len(self._cans)))
+            self._last_fed_index = None
             self._feed_wait_steps = 0
             self._feed_from_inlet()
 
@@ -124,22 +127,33 @@ class Conveyor:
 
     def _feed_from_inlet(self):
         """Release the next can at the top of the chute when the entrance is clear."""
-        if self._next_feed_index == len(self._cans) or self._feed_wait_steps > 0:
+        if not self._inlet_queue or self._feed_wait_steps > 0:
             return None
-        if self._next_feed_index > 0:
-            previous = self._cans[self._next_feed_index - 1]
+        if self._last_fed_index is not None:
+            previous = self._cans[self._last_fed_index]
             previous_position = self._sim.data.body_xpos[previous["body_id"], self._flow_axis]
             if not previous["hidden_steps"] and (
                 not previous["entered_belt"] or previous_position < self._belt_start + INLET_CLEARANCE
             ):
                 return None
-        index = self._next_feed_index
+        index = self._inlet_queue.popleft()
         state = self._cans[index]
         self._relocate_can(state, state["feed_pos"])
         state["hidden_steps"] = 0
-        self._next_feed_index += 1
+        self._last_fed_index = index
         self._feed_wait_steps = self.feed_delay_steps
         return index
+
+    def retire_can(self, index, *, refeed):
+        """Remove a finished pipeline item and optionally queue the next item of its colour."""
+        state = self._cans[index]
+        if index in self._inlet_queue:
+            self._inlet_queue.remove(index)
+        state["hidden_steps"] = 1
+        state["entered_belt"] = False
+        self._relocate_can(state, HIDE_POS)
+        if refeed:
+            self._inlet_queue.append(index)
 
     def _write_pose(self, state, position):
         pose = self._sim.data.qpos[state["qpos"]]
@@ -174,7 +188,12 @@ class Conveyor:
 
     def before_substep(self, timestep):
         leading = None
-        for state in self._cans:
+        cans = self._cans
+        if self._inlet_site is not None:
+            # Reused bodies can enter the belt in a different order than their model indices.
+            positions = self._sim.data.body_xpos
+            cans = sorted(cans, key=lambda state: positions[state["body_id"], self._flow_axis], reverse=True)
+        for state in cans:
             if state["hidden_steps"] > 0:
                 self._write_pose(state, HIDE_POS)
             elif not state["entered_belt"]:

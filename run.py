@@ -24,6 +24,8 @@ def main():
         help="抓取策略，baseline-pid 在原状态机上使用 PID，direct-track-pid 只在直接追踪时使用 PID",
     )
     demo.add_argument("--episodes", type=positive_int, default=1)
+    demo.add_argument("--cycles", type=positive_int, help="pipeline 每工位处理件数，默认无窗 3 件、有窗持续运行")
+    demo.add_argument("--seed", type=int, help="演示随机种子")
     demo.add_argument("--belt-speed", type=float, default=None, help="工厂传送带速度，单位 m/s")
     demo.add_argument("--no-viewer", action="store_true", help="无窗口运行")
     demo.add_argument("--record", action="store_true", help="录制最后一回合")
@@ -49,6 +51,10 @@ def main():
     if args.command in ("demo", "benchmark", "trace"):
         if args.command in ("demo", "trace") and args.scene == "static" and args.belt_speed is not None:
             parser.error("--belt-speed 适用于带传送带的场景")
+        if args.command == "demo" and args.cycles is not None and args.scene != "pipeline":
+            parser.error("--cycles 仅适用于 pipeline")
+        if args.command == "demo" and args.seed is not None and not 0 <= args.seed < 2**32:
+            parser.error("--seed 必须在 0 到 4294967295 之间")
         if args.command == "trace" and not 0 <= args.seed < 2**32:
             parser.error("--seed 必须在 0 到 4294967295 之间")
         from policies.baseline_pid import BaselinePIDPolicy
@@ -79,10 +85,14 @@ def main():
         else:
             from scripts.demo import run_demo
 
+            if args.seed is not None:
+                import numpy as np
+
+                np.random.seed(args.seed)
             run_demo(
                 args.scene, args.episodes, viewer=not args.no_viewer,
                 record=args.record, belt_speed=args.belt_speed,
-                policy_factory=policy_factory,
+                policy_factory=policy_factory, cycles=args.cycles,
             )
     elif args.command == "verify":
         from scripts.diagnostics import verify
