@@ -15,6 +15,7 @@ class PickPlaceObservation:
     can_quat: np.ndarray | None
     can_visible: bool | None
     belt_speed: float | None
+    grasp_confirmed: bool | None
     images: dict[str, np.ndarray]
 
 
@@ -31,6 +32,9 @@ class PickPlaceSimulation:
 
     def _sample(self, obs, info):
         can_pos, can_quat = obs.get("Can_pos"), obs.get("Can_quat")
+        grasp_confirmed = None
+        if can_pos is not None:
+            grasp_confirmed = bool(self.gripper_contacts()[1])
         self.observation = PickPlaceObservation(
             time=self.env.cur_time,
             arm=self.arm.read(obs),
@@ -38,6 +42,7 @@ class PickPlaceSimulation:
             can_quat=can_quat.copy() if can_quat is not None else None,
             can_visible=info.get("conveyor_can_visible", True) if can_pos is not None else None,
             belt_speed=info.get("belt_speed", getattr(self.env, "belt_speed", None)),
+            grasp_confirmed=grasp_confirmed,
             images={name: value for name, value in obs.items() if name.endswith("_image")},
         )
         return self.observation
