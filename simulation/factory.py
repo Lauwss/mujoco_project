@@ -183,26 +183,40 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
         self._bin_counts[index] = 0
         self.sim.forward()
 
+    # Drop points sit inside the bin walls; a can released too close to a wall tips over
+    # and ends up leaning on it, never touching the bin floor (the 44 deg stuck case).
+    drop_wall_margin = 0.018
+
     def sample_drop_xy(self, index):
-        """Choose a reachable, unoccupied drop point in world metres for one work item."""
+        """Choose the drop point with the largest clearance from already stored cans."""
         if self._bin_counts[index] == self.bin_capacity:
             self._clear_bin(index)
 
         radius = self.objects[index].horizontal_radius
         lower, upper = self._target_bin_xy_bounds[index]
-        lower, upper = lower + radius + 0.006, upper - radius - 0.006
+        lower, upper = lower + radius + self.drop_wall_margin, upper - radius - self.drop_wall_margin
         center = self.target_bin_placements[index, :2]
-        # Four slots leave a gap between cans and keep the wrist near the reachable bin center.
-        slots = center + np.array([[-0.034, -0.058], [0.034, -0.058], [-0.034, 0.058], [0.034, 0.058]])
+        # Grid plus a staggered slot layout: the bin is only ~1.8 can-widths wide, so a
+        # naive 2x2 block always overlaps; staggered points keep the floor reachable.
+        gx = np.linspace(lower[0], upper[0], 5)
+        gy = np.linspace(lower[1], upper[1], 7)
+        grid = np.array([[x, y] for x in gx for y in gy], dtype=float)
+        slots = center + np.array([[0.0, -0.050], [0.0, 0.050], [-0.012, -0.078], [0.012, 0.078]])
+        candidates = np.vstack([slots, grid])
         first = index * self.bin_capacity
         stored = self.stored_cans[first:first + self._bin_counts[index]]
         occupied = np.asarray([self.sim.data.body_xpos[self.sim.model.body_name2id(can.root_body), :2] for can in stored])
-        for candidates in (slots[np.random.permutation(len(slots))], np.random.uniform(lower, upper, size=(32, 2))):
-            for point in candidates:
-                xy = np.clip(point + np.random.uniform([-0.003, -0.008], [0.003, 0.008]), lower, upper)
-                if not len(occupied) or np.all(np.linalg.norm(occupied - xy, axis=1) >= 2 * radius + 0.008):
-                    return xy
-        return None
+        best_xy, best_clear = None, -1.0
+        for point in np.random.permutation(candidates):
+            xy = np.clip(point + np.random.uniform([-0.002, -0.004], [0.002, 0.004]), lower, upper)
+            clear = 9.0 if not len(occupied) else float(np.min(np.linalg.norm(occupied - xy, axis=1)))
+            if clear > best_clear:
+                best_xy, best_clear = xy, clear
+                if clear >= 2 * radius + 0.030:
+                    break
+        if best_xy is None or (len(occupied) and best_clear < 2 * radius):
+            return None
+        return best_xy
 
     def complete_item(self, index, *, placed, refeed):
         """Transfer a landed can to storage and retire the active conveyor item."""
