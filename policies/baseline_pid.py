@@ -6,14 +6,16 @@ from dataclasses import dataclass, replace
 import numpy as np
 
 from controllers.cartesian_pid import CartesianPID
-from controllers.panda import ArmCommand
 from policies.fuzzy import FuzzyScales, FuzzyTuner
 from policies.pickplace import PickPlacePolicy, PickPlaceTuning
 
-# 只在 PID 策略上启用接触确认提前退出，对照策略保持固定 36 步窗口。
-# 基类默认 lateral_gate=0（组长原版斜扑形态）；baseline 是先高位再直下的两段式
-# 接近，高速带下会侧撞罐头，所以由本策略显式启用横向门控。
-PID_TUNING = replace(PickPlaceTuning(), grasp_contact_exit=True, lateral_gate=0.013)
+# 组长的几何抓取检查（_check_grasp + 掌部净空）已经负责对齐与闭合时机，
+# 横向门控会把目标前移到罐子之上，指垫在 DESCEND 阶段先蹭到罐顶被判非抓取碰撞，
+# 所以两种策略都保持基类默认 lateral_gate=0。
+# 组长的 0.20 s 水平前瞻按带速前移目标，PID 会精确追到这个领先点，
+# 张开的手指便压在罐顶前沿（choreography: hand 几何先接触罐体）；
+# baseline 因为位置环滞后反而没暴露出这一点。折半到 0.10 s 既补偿滞后也留出净空。
+PID_TUNING = replace(PickPlaceTuning(), grasp_contact_steps=6, horizontal_lookahead_seconds=0.1)
 
 # 模糊调度层把 |e| 与 |ec| 归一到 [0, 1] 的调度系数 d；span 取 1.0 时 infer() 返回 1 + d。
 # ki_span / kd_span 置 0，Ki 与 Kd 保持基准值，只调度 Kp 与输出限幅，避免积分饱和与微分冲击。
@@ -59,11 +61,12 @@ class BaselinePIDPolicy(PickPlacePolicy):
     # A/B 开关：默认启用模糊调度层，设置 PID_FUZZY_GAIN=0 可退回固定增益做对照。
     fuzzy_default = os.environ.get("PID_FUZZY_GAIN", "1").strip() != "0"
 
-    def __init__(self, drop_xy, tuning=PID_TUNING, *, control_dt=0.05, fuzzy=None):
+    def __init__(self, drop_xy, tuning=PID_TUNING, *, control_dt=0.05, fuzzy=None, orientation_pid=None):
         super().__init__(drop_xy, tuning)
         self.control_dt = control_dt
-        self.pid = CartesianPID(control_dt)
+        self.pid = CartesianPID(control_dt, orientation_pid=orientation_pid)
         self.fuzzy = self.fuzzy_default if fuzzy is None else bool(fuzzy)
+
         self._last_task_state = None
         self._previous_goal_xy = None
         self._previous_error_norm = None
@@ -117,5 +120,4 @@ class BaselinePIDPolicy(PickPlacePolicy):
             self.pid.kp = tier.base_kp
             self.pid.max_speed = CartesianPID.max_speed
 
-        target = self.pid.position_target(obs.arm.eef_pos, command.target_xyz)
-        return ArmCommand(target, command.gripper, target_rpy=command.target_rpy)
+        return self._limit_grasp_descent(self.pid.pose_target(obs.arm, command))

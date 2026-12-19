@@ -1,8 +1,11 @@
-"""Outer-loop Cartesian PID for generating an OSC position target."""
+"""Outer-loop Cartesian position PID with an optional orientation controller."""
 
+from dataclasses import replace
 import math
 
 import numpy as np
+from robosuite.utils.transform_utils import mat2euler
+from scipy.spatial.transform import Rotation
 
 
 class CartesianPID:
@@ -21,10 +24,11 @@ class CartesianPID:
     derivative_tau = 0.05
     max_speed = 1.0
 
-    def __init__(self, control_dt, *, kp=None, ki=None, kd=None, integral_gate=None):
+    def __init__(self, control_dt, *, kp=None, ki=None, kd=None, integral_gate=None, orientation_pid=None):
         if not math.isfinite(control_dt) or control_dt <= 0:
             raise ValueError("control_dt must be finite and positive")
         self.control_dt = control_dt
+        self._orientation_pid = orientation_pid
         overrides = {"kp": kp, "ki": ki, "kd": kd, "integral_gate": integral_gate}
         for name, value in overrides.items():
             if value is None:
@@ -43,6 +47,8 @@ class CartesianPID:
         self._integral.fill(0.0)
         self._filtered_derivative.fill(0.0)
         self._previous_error = None
+        if self._orientation_pid is not None:
+            self._orientation_pid.reset()
 
     def position_target(self, position, goal):
         position = np.asarray(position, dtype=float)
@@ -67,3 +73,20 @@ class CartesianPID:
             velocity *= self.max_speed / speed
         max_step = self.max_speed * dt
         return position + np.clip(velocity * dt, -max_step, max_step)
+
+    def pose_target(self, state, command):
+        """Apply position PID and optionally reshape an explicit orientation target.
+
+        The orientation controller accepts current and goal world-frame xyzw
+        quaternions and dt in seconds, returns a world-frame xyzw quaternion,
+        and exposes reset() for policy phase changes.
+        """
+        target_xyz = self.position_target(state.eef_pos, command.target_xyz)
+        target_rpy = command.target_rpy
+        if self._orientation_pid is not None and target_rpy is not None:
+            goal_quat = Rotation.from_euler("xyz", target_rpy).as_quat()
+            target_quat = self._orientation_pid.orientation_target(
+                state.eef_quat.copy(), goal_quat, self.control_dt,
+            )
+            target_rpy = mat2euler(Rotation.from_quat(target_quat).as_matrix())
+        return replace(command, target_xyz=target_xyz, target_rpy=target_rpy)

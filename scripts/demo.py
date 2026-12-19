@@ -2,7 +2,7 @@
 
 import sys
 import time
-from contextlib import closing
+from contextlib import closing, nullcontext
 from dataclasses import replace
 from pathlib import Path
 
@@ -15,9 +15,9 @@ PROJ_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJ_ROOT))
 
 from policies.pickplace import PickPlacePolicy
-from simulation.factory import FactoryLinePickPlace
+from scripts.benchmark import evaluate_trial, format_trial_result
+from simulation.factory import FactoryLinePickPlace, MultiArmFactoryPickPlace
 from simulation.factory_config import FactoryConfig
-from simulation.pickplace import PickPlaceSimulation
 
 RESULTS_DIR = PROJ_ROOT / "results"
 IDLE_PACE = 0.03
@@ -36,58 +36,70 @@ def make_static_demo_env(*, camera=False, hard_reset=True):
     )
 
 
-def make_demo_env(scene, *, camera=False, hard_reset=True, belt_speed=None):
+def make_demo_env(scene, *, camera=False, hard_reset=True, belt_speed=None, multi_arm=True):
     if scene == "static":
         if belt_speed is not None:
-            raise ValueError("belt_speed applies only to the factory scene")
+            raise ValueError("belt_speed applies only to scenes with a conveyor")
         return make_static_demo_env(camera=camera, hard_reset=hard_reset)
-    if scene != "factory":
-        raise ValueError("scene must be factory or static")
+    if scene not in {"factory", "pipeline"}:
+        raise ValueError("scene must be factory, pipeline or static")
     config = FactoryConfig()
     if belt_speed is not None:
         config = replace(config, belt_speed=belt_speed)
-    return FactoryLinePickPlace(
-        config=config,
-        has_renderer=False,
-        has_offscreen_renderer=camera,
-        use_camera_obs=camera,
-        camera_names=["frontview"],
-        ignore_done=True,
-        hard_reset=hard_reset,
-    )
+    kwargs = {
+        "config": config,
+        "has_renderer": False,
+        "has_offscreen_renderer": camera,
+        "use_camera_obs": camera,
+        "camera_names": ["frontview"],
+        "ignore_done": True,
+        "hard_reset": hard_reset,
+    }
+    if scene == "pipeline":
+        if not multi_arm:
+            raise ValueError("pipeline is available only for the multi-arm demo")
+        return MultiArmFactoryPickPlace(scene=scene, **kwargs)
+    return FactoryLinePickPlace(**kwargs)
 
 
 def run_episode(
     env, record=False, on_step=None, *, policy=None, policy_factory=PickPlacePolicy,
-    max_steps=500, observe_step=None,
+    max_steps=500, observe_step=None, cycles=1, should_continue=None, frame_writer=None,
 ):
-    """Run a policy and optionally collect images or observe transitions."""
-    sim = PickPlaceSimulation(env)
-    obs = sim.reset()
-    if policy is None:
-        policy = policy_factory(sim.drop_xy)
+    """Return the trial result and any recorded frames."""
     frames = []
-    success = False
-    for step in range(max_steps):
-        before = obs
-        previous_state = policy.state if observe_step is not None else None
-        command = policy.command(before)
-        obs, _, done, _ = sim.step(command)
+    step = 0
+    if len(env.robots) > 1:
+        if policy is not None:
+            raise ValueError("multi-arm episodes require policy_factory rather than a single policy")
+        if observe_step is not None:
+            raise ValueError("observe_step is available only for single-arm episodes")
+
+    def capture_step(before, after, active_policy, _command):
+        nonlocal step
         if on_step is not None:
             on_step()
         if observe_step is not None:
-            observe_step(step, before, obs, previous_state, policy.state)
-        placed = sim.succeeded()
-        success = placed or success
+            observe_step(step, before, after, active_policy.last_decision.state, active_policy.state)
         if record and step % 2 == 0:
-            frames.append(obs.images["frontview_image"])
-        if done:
-            break
+            observation = after[0] if isinstance(after, tuple) else after
+            frame = observation.images["frontview_image"]
+            if frame_writer is None:
+                frames.append(frame)
+            else:
+                frame_writer.append_data(frame)
+        step += 1
 
-    return success, frames
+    def make_policy(drop_xy):
+        return policy if policy is not None else policy_factory(drop_xy)
+
+    result = evaluate_trial(
+        env, make_policy, max_steps=max_steps, on_step=capture_step, cycles=cycles, should_continue=should_continue,
+    )
+    return result, frames
 
 
-def run_viewer(env, episodes, *, camera, pace, record=False, policy_factory=PickPlacePolicy):
+def run_viewer(env, episodes, *, camera, pace, record=False, policy_factory=PickPlacePolicy, cycles=1):
     """Run the shared interactive demo. A soft reset preserves the viewer's model."""
     try:
         env.reset()
@@ -101,28 +113,38 @@ def run_viewer(env, episodes, *, camera, pace, record=False, policy_factory=Pick
             viewer.sync()
 
             def render_step():
-                viewer.sync()
-                time.sleep(pace)
+                if viewer.is_running():
+                    viewer.sync()
+                    time.sleep(pace)
 
             successes = 0
             for episode in range(episodes):
                 if not viewer.is_running():
                     break
                 save_video = record and episode == episodes - 1
-                ok, frames = run_episode(
-                    env, record=save_video, on_step=render_step, policy_factory=policy_factory,
-                )
                 if save_video:
-                    save_recording(frames)
-                successes += int(ok)
-                result = '成功' if ok else '失败'
+                    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+                    recording = imageio.get_writer(RESULTS_DIR / "pickplace_demo.mp4", fps=10, quality=8)
+                else:
+                    recording = nullcontext()
+                with recording as writer:
+                    result, _ = run_episode(
+                        env, record=save_video, on_step=render_step, policy_factory=policy_factory,
+                        cycles=cycles, should_continue=viewer.is_running, frame_writer=writer,
+                    )
+                successes += result.outcome == "success"
+                summary = format_trial_result(result)
                 misses = getattr(env, "miss_count", None)
                 if misses is not None:
-                    result += f" (本回合漏抓 {misses})"
-                print(f"回合 {episode + 1}/{episodes}: {result}")
+                    summary += f" (本回合漏抓 {misses})"
+                print(f"回合 {episode + 1}/{episodes}: {summary}")
+                if not viewer.is_running():
+                    break
                 if episode < episodes - 1:
                     input("按回车开始下一回合...")
 
+            if not viewer.is_running():
+                return
             print(f"总成功率: {successes}/{episodes}")
             print("窗口保持打开，可拖动旋转或缩放。关闭窗口即退出。")
             zero_action = np.zeros_like(env.action_spec[0])
@@ -138,30 +160,39 @@ def run_viewer(env, episodes, *, camera, pace, record=False, policy_factory=Pick
 
 def run_demo(
     scene="factory", episodes=1, *, viewer=True, record=False, belt_speed=None,
-    policy_factory=PickPlacePolicy,
+    policy_factory=PickPlacePolicy, cycles=None,
 ):
     """运行分拣演示。录像保存最后一个回合。"""
     if episodes < 1:
         raise ValueError("episodes must be positive")
+    if scene != "pipeline":
+        if cycles is not None:
+            raise ValueError("cycles applies only to pipeline")
+        cycles = 1
+    elif cycles is None and not viewer:
+        cycles = 3
     env = make_demo_env(scene, camera=record, hard_reset=not viewer, belt_speed=belt_speed)
     if scene == "factory":
         camera = ([-0.1, 0.0, 0.75], 2.8, 130.0, -30.0)
+        pace = 0.02
+    elif scene == "pipeline":
+        camera = ([-0.05, 0.22, 0.80], 3.6, 130.0, -28.0)
         pace = 0.02
     else:
         camera = ([0.0, 0.0, 0.75], 2.5, 90.0, -25.0)
         pace = 0.05
 
     if viewer:
-        run_viewer(env, episodes, camera=camera, pace=pace, record=record, policy_factory=policy_factory)
+        run_viewer(env, episodes, camera=camera, pace=pace, record=record, policy_factory=policy_factory, cycles=cycles)
         return
 
     try:
         successes = 0
         for episode in range(episodes):
             save_video = record and episode == episodes - 1
-            ok, frames = run_episode(env, record=save_video, policy_factory=policy_factory)
-            successes += int(ok)
-            print(f"回合 {episode + 1}/{episodes}: {'成功' if ok else '失败'}")
+            result, frames = run_episode(env, record=save_video, policy_factory=policy_factory, cycles=cycles)
+            successes += result.outcome == "success"
+            print(f"回合 {episode + 1}/{episodes}: {format_trial_result(result)}")
             if save_video:
                 save_recording(frames)
         print(f"总成功率: {successes}/{episodes}")
