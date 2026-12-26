@@ -3,7 +3,7 @@
 import argparse
 
 
-POLICY_CHOICES = ("baseline", "baseline-pid", "direct-track", "direct-track-pid")
+POLICY_CHOICES = ("baseline", "baseline-pid", "direct-track")
 
 
 def positive_int(value):
@@ -21,7 +21,7 @@ def main():
     demo.add_argument("--scene", choices=("factory", "pipeline", "static"), default="factory")
     demo.add_argument(
         "--policy", choices=POLICY_CHOICES, default="baseline",
-        help="抓取策略，baseline-pid 在原状态机上使用 PID，direct-track-pid 只在直接追踪时使用 PID",
+        help="baseline 分阶段抓取，baseline-pid 在各阶段使用 PID，direct-track 在直接追踪时使用 PID",
     )
     demo.add_argument("--episodes", type=positive_int, default=1)
     demo.add_argument("--cycles", type=positive_int, help="pipeline 每工位处理件数，默认无窗 3 件、有窗持续运行")
@@ -58,14 +58,12 @@ def main():
         if args.command == "trace" and not 0 <= args.seed < 2**32:
             parser.error("--seed 必须在 0 到 4294967295 之间")
         from policies.baseline_pid import BaselinePIDPolicy
-        from policies.direct_track_pid import DirectTrackPIDPolicy
         from policies.pickplace import DirectTrackPolicy, PickPlacePolicy
 
         policy_factories = {
             "baseline": PickPlacePolicy,
             "baseline-pid": BaselinePIDPolicy,
             "direct-track": DirectTrackPolicy,
-            "direct-track-pid": DirectTrackPIDPolicy,
         }
         policy_factory = policy_factories[args.policy]
         if args.command == "benchmark":

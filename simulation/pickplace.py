@@ -168,7 +168,7 @@ class PickPlaceSimulation:
         return min(mujoco.mj_geomDistance(model, probe, palm_id, can_id, 1.0, None) for can_id in can_ids)
 
     def _record_unexpected_contacts(self, grasping, collided):
-        """Accumulate arm indices with a non-grasp contact at this physics step."""
+        """Allow fingers and pads to contact their own target regardless of grasp phase."""
         data = self.env.sim.data
         for index in range(data.ncon):
             contact = data.contact[index]
@@ -187,7 +187,7 @@ class PickPlaceSimulation:
             elif second in self._fixture_geoms:
                 collided.add(arm)
             elif second in self._can_geoms:
-                if self._can_geoms[second] != arm or not grasping[arm] or first not in self._finger_geoms:
+                if self._can_geoms[second] != arm or first not in self._finger_geoms:
                     collided.add(arm)
 
     def step(self, command, *, grasping=None):
