@@ -9,16 +9,10 @@ from controllers.cartesian_pid import CartesianPID
 from policies.fuzzy import FuzzyScales, FuzzyTuner
 from policies.pickplace import PickPlacePolicy, PickPlaceTuning
 
-# 组长的几何抓取检查（_check_grasp + 掌部净空）已经负责对齐与闭合时机，
-# 横向门控会把目标前移到罐子之上，指垫在 DESCEND 阶段先蹭到罐顶被判非抓取碰撞，
-# 所以两种策略都保持基类默认 lateral_gate=0。
-# 组长的 0.20 s 水平前瞻按带速前移目标，PID 会精确追到这个领先点，
-# 张开的手指便压在罐顶前沿（choreography: hand 几何先接触罐体）；
-# baseline 因为位置环滞后反而没暴露出这一点。折半到 0.10 s 既补偿滞后也留出净空。
+# PID 跟踪滞后较小，缩短前瞻时间以免指垫碰到罐顶前沿。
 PID_TUNING = replace(PickPlaceTuning(), grasp_contact_steps=6, horizontal_lookahead_seconds=0.1)
 
-# 模糊调度层把 |e| 与 |ec| 归一到 [0, 1] 的调度系数 d；span 取 1.0 时 infer() 返回 1 + d。
-# ki_span / kd_span 置 0，Ki 与 Kd 保持基准值，只调度 Kp 与输出限幅，避免积分饱和与微分冲击。
+# 用 Kp 的相对增量调节比例增益和速度上限，Ki、Kd 保持不变。
 FUZZY_UNIT_SCALES = FuzzyScales(kp_span=1.0, ki_span=0.0, kd_span=0.0, e_max=0.02, ec_max=0.80)
 
 
@@ -38,27 +32,14 @@ FAST_TIER = GainTier(base_kp=60.0, kp_span=0.20, speed_span=1.00)
 
 
 class BaselinePIDPolicy(PickPlacePolicy):
-    """Apply the PR #3 PID to the position command of every baseline phase.
+    """Apply PID in every phase, retaining the tracking gain tier during transport."""
 
-    The gain follows the belt speed measured while the can is being tracked: slow
-    belts keep the gain that trims the descent, the fast belt raises it further to
-    catch the can sooner. The tier is latched at the tracking phases because the
-    target interpolation of the transport phases says nothing about the belt.
-
-    With ``fuzzy`` enabled a fuzzy scheduler converts the tracking error and its rate
-    of change into a scheduling factor bounded by the latched tier, and that factor
-    lifts both Kp and the PID output clamp. Slow belts keep the clamp untouched,
-    which is what stopped fast belts from flinging the can off the conveyor.
-    """
-
-    slow_kp = 45.0
-    fast_kp = 60.0
     mid_belt_speed = 0.03
     fast_speed = 0.075
     # 带速只在追踪罐头的阶段可见，搬运阶段的插值速度不代表传送带速度。
     speed_aware_states = ("HOVER", "DESCEND")
 
-    # A/B 开关：默认启用模糊调度层，设置 PID_FUZZY_GAIN=0 可退回固定增益做对照。
+    # 关闭模糊调度后仍按带速选择基础增益。
     fuzzy_default = os.environ.get("PID_FUZZY_GAIN", "1").strip() != "0"
 
     def __init__(self, drop_xy, tuning=PID_TUNING, *, control_dt=0.05, fuzzy=None, orientation_pid=None):
@@ -99,7 +80,6 @@ class BaselinePIDPolicy(PickPlacePolicy):
             return 0.0
         error_rate = (error_norm - previous) / self.control_dt
         scaled_kp, _, _ = self._tuner.apply(1.0, 0.0, 0.0, error_norm, error_rate)
-        # 只向上调度：误差收敛阶段不再回头压增益，避免抵消已选定的带速档位。
         return float(np.clip(scaled_kp - 1.0, 0.0, 1.0))
 
     def command(self, obs):

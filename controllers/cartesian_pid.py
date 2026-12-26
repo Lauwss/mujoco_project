@@ -9,11 +9,7 @@ from scipy.spatial.transform import Rotation
 
 
 class CartesianPID:
-    """PID tracking with the default gains and limits from PR #3.
-
-    The keyword gains below let a policy override the PR #3 hover values while
-    leaving every other policy on the class defaults.
-    """
+    """Track Cartesian targets with per-instance gains and an integral gate."""
 
     kp = 25.0
     ki = 8.0

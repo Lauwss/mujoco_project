@@ -1,16 +1,4 @@
-"""Fuzzy gain scheduler for the PID tracking layer.
-
-经典模糊 PID 整定：以误差归一化值 ``|e|`` 与误差变化率归一化值 ``|ec|`` 为输入，
-经 49 条模糊规则在线输出 Kp / Ki / Kd 的调整量，再由 ``PIDController.set_gains`` 生效。
-
-语言变量集 {NB, NM, NS, ZO, PS, PM, PB}，隶属度用三角形，去模糊化用重心法。
-整定原则：
-    |e| 大 -> Kp 大、Ki 小、Kd 小（加快逼近，避免积分饱和与微分冲击）
-    |e| 中 -> 三者取中，平稳过渡
-    |e| 小 -> Kp 小、Ki 大、Kd 大（抑制超调、消除静差）
-
-注意：输出会被钳位，Kd 不会变成负值。负的 Kd 会拖慢响应。
-"""
+"""根据误差和误差变化率的幅值，使用三角形隶属度和加权平均调节 PID 增益。"""
 
 from dataclasses import dataclass
 
@@ -81,7 +69,7 @@ def _membership(x: float) -> np.ndarray:
     elif abs(x - 1.0) < 1e-9:
         mu[-1] = 1.0
     elif mu.sum() <= 1e-12:
-        # 落在两个三角形交界的中间点，取最近的两个语言值各 0.5
+        # 隶属度总和接近零时，回退到幅值最近的语言值。
         idx = int(np.argmin(np.abs(np.abs(LABEL_CENTERS) - abs(x))))
         mu[idx] = 1.0
     return mu

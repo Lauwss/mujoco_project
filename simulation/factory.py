@@ -183,12 +183,11 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
         self._bin_counts[index] = 0
         self.sim.forward()
 
-    # Drop points sit inside the bin walls; a can released too close to a wall tips over
-    # and ends up leaning on it, never touching the bin floor (the 44 deg stuck case).
+    # Leave room for lateral tracking error when the gripper releases the can.
     drop_wall_margin = 0.018
 
     def sample_drop_xy(self, index):
-        """Choose the drop point with the largest clearance from already stored cans."""
+        """Prefer open space and stop once a candidate has 30 mm of clearance."""
         if self._bin_counts[index] == self.bin_capacity:
             self._clear_bin(index)
 
@@ -196,8 +195,7 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
         lower, upper = self._target_bin_xy_bounds[index]
         lower, upper = lower + radius + self.drop_wall_margin, upper - radius - self.drop_wall_margin
         center = self.target_bin_placements[index, :2]
-        # Grid plus a staggered slot layout: the bin is only ~1.8 can-widths wide, so a
-        # naive 2x2 block always overlaps; staggered points keep the floor reachable.
+        # Include staggered slots between the grid points.
         gx = np.linspace(lower[0], upper[0], 5)
         gy = np.linspace(lower[1], upper[1], 7)
         grid = np.array([[x, y] for x in gx for y in gy], dtype=float)
@@ -209,14 +207,14 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
         best_xy, best_clear = None, -1.0
         for point in np.random.permutation(candidates):
             xy = np.clip(point + np.random.uniform([-0.002, -0.004], [0.002, 0.004]), lower, upper)
-            clear = 9.0 if not len(occupied) else float(np.min(np.linalg.norm(occupied - xy, axis=1)))
+            if not stored:
+                return xy
+            clear = float(np.min(np.linalg.norm(occupied - xy, axis=1)))
+            if clear >= 2 * radius + 0.030:
+                return xy
             if clear > best_clear:
                 best_xy, best_clear = xy, clear
-                if clear >= 2 * radius + 0.030:
-                    break
-        if best_xy is None or (len(occupied) and best_clear < 2 * radius):
-            return None
-        return best_xy
+        return best_xy if best_clear >= 2 * radius else None
 
     def complete_item(self, index, *, placed, refeed):
         """Transfer a landed can to storage and retire the active conveyor item."""
