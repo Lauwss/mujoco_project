@@ -25,14 +25,28 @@ def main():
     )
     demo.add_argument("--episodes", type=positive_int, default=1)
     demo.add_argument("--cycles", type=positive_int, help="pipeline 每工位处理件数，默认无窗 3 件、有窗持续运行")
-    demo.add_argument("--seed", type=int, help="演示随机种子")
     demo.add_argument("--belt-speed", type=float, default=None, help="工厂传送带速度，单位 m/s")
     demo.add_argument("--no-viewer", action="store_true", help="无窗口运行")
     demo.add_argument("--record", action="store_true", help="录制最后一回合")
 
-    benchmark = commands.add_parser("benchmark", help="在三档带速下评估单罐抓取与投放")
+    benchmark = commands.add_parser("benchmark", help="单罐验收或三臂连续分拣")
+    benchmark.add_argument("--scene", choices=("factory", "pipeline"), default="factory")
     benchmark.add_argument("--policy", choices=POLICY_CHOICES, default="baseline")
-    benchmark.add_argument("--episodes", type=positive_int, default=8, help="每档带速的回合数")
+    benchmark.add_argument("--episodes", type=positive_int, help="factory 默认每档 8 回合，pipeline 默认 1 轮")
+    for command in (benchmark, demo):
+        stream = command.add_argument_group("仅限 pipeline，时间单位为仿真秒")
+        stream.add_argument("--speed-profile", choices=[f"V{i}" for i in range(1, 8)], help="默认 V3")
+        stream.add_argument("--disturbance", choices=[f"D{i}" for i in range(4)], help="入场扰动，默认 D0")
+        command.add_argument("--seed", type=int, help="首轮种子，连续分拣默认 0")
+        stream.add_argument("--load", type=float, help="起始负载 0～1，默认 0.1")
+        stream.add_argument("--load-end", type=float, help="终点负载 0～1，省略则恒定")
+        stream.add_argument("--max-rate", type=float, help="满负载计划件数/min，默认 120")
+        stream.add_argument("--pool-size", type=int, help="每种颜色的活动槽数，默认 12")
+        stream.add_argument("--a-max", type=float, help="V7 加速度上限 m/s²，默认 0.5")
+        stream.add_argument("--warmup", type=float, help="预热时长，默认 0")
+        stream.add_argument("--duration", type=float, help="计量时长，默认 180")
+        stream.add_argument("--drain", type=float, help="清场时限，默认 90")
+        stream.add_argument("--transport-timeout", type=float, help="输送时限，默认 65")
 
     trace = commands.add_parser("trace", help="记录并回放分拣策略的每个控制步")
     trace.add_argument("--scene", choices=("factory", "static"), default="factory")
@@ -42,11 +56,38 @@ def main():
     trace.add_argument("--seed", type=int, default=0)
     trace.add_argument("--output", help="HTML 保存路径，默认输出到 results/")
 
-    commands.add_parser("verify", help="验收工厂传送带")
+    verify_parser = commands.add_parser("verify", help="验收工厂传送带")
+    verify_parser.add_argument("--pipeline", action="store_true", help="检查三臂连续分拣的带速和物理接触")
     commands.add_parser("diagnose", help="诊断静态分拣策略")
     commands.add_parser("reachability", help="检查静态任务的候选位置可达性")
     commands.add_parser("check-env", help="检查仿真依赖和离屏渲染")
     args = parser.parse_args()
+
+    if args.command in ("benchmark", "demo"):
+        config = None
+        options = {k: v for k, v in vars(args).items()
+                   if k not in {"command", "scene", "policy", "episodes", "cycles", "belt_speed",
+                                "no_viewer", "record", "seed"} and v is not None}
+        legacy = args.command == "demo" and (args.cycles is not None or args.belt_speed is not None)
+        if args.scene != "pipeline" and (options or (args.command == "benchmark" and args.seed is not None)):
+            parser.error("continuous feed options require --scene pipeline")
+        if legacy and options:
+            parser.error("--cycles / --belt-speed cannot be combined with continuous feed options")
+        if args.scene == "pipeline" and not legacy:
+            if args.seed is not None:
+                options["seed"] = args.seed
+            from simulation.factory_config import FactoryConfig
+
+            options.setdefault("speed_profile", "V3")
+            try:
+                config = FactoryConfig(**options)
+            except ValueError as exc:
+                parser.error(str(exc))
+            args.episodes = args.episodes or 1
+            if config.seed + args.episodes > 2**32:
+                parser.error("末轮种子超出 32 位无符号整数范围")
+        else:
+            args.episodes = args.episodes or 8
 
     if args.command in ("demo", "benchmark", "trace"):
         if args.command in ("demo", "trace") and args.scene == "static" and args.belt_speed is not None:
@@ -69,7 +110,7 @@ def main():
         if args.command == "benchmark":
             from scripts.benchmark import run_benchmark
 
-            run_benchmark(policy_factory, args.episodes)
+            run_benchmark(policy_factory, args.episodes, config=config)
         elif args.command == "trace":
             from scripts.control_trace import run_trace
 
@@ -90,12 +131,12 @@ def main():
             run_demo(
                 args.scene, args.episodes, viewer=not args.no_viewer,
                 record=args.record, belt_speed=args.belt_speed,
-                policy_factory=policy_factory, cycles=args.cycles,
+                policy_factory=policy_factory, cycles=args.cycles, config=config,
             )
     elif args.command == "verify":
         from scripts.diagnostics import verify
 
-        return verify()
+        return verify(pipeline=args.pipeline)
     elif args.command == "diagnose":
         from scripts.diagnostics import diagnose
 

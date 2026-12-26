@@ -2,8 +2,10 @@
 
 import sys
 import time
-from contextlib import closing, nullcontext
+from collections import Counter
+from contextlib import ExitStack, closing, nullcontext
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 
 import imageio
@@ -15,7 +17,7 @@ PROJ_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJ_ROOT))
 
 from policies.pickplace import PickPlacePolicy
-from scripts.benchmark import evaluate_trial, format_trial_result
+from scripts.benchmark import build_plan, evaluate_stream, evaluate_trial, format_trial_result, summarize_stream
 from simulation.factory import FactoryLinePickPlace, MultiArmFactoryPickPlace
 from simulation.factory_config import FactoryConfig
 
@@ -158,13 +160,141 @@ def run_viewer(env, episodes, *, camera, pace, record=False, policy_factory=Pick
         env.close()
 
 
+def run_stream_demo(config, episodes, policy_factory, viewer, record):
+    """Render the benchmark's own control steps without advancing a second simulation."""
+    import glfw
+    import mujoco as mj
+
+    width, height = 1280, 720
+    with ExitStack() as session:
+        if viewer or record:
+            if not glfw.init():
+                raise RuntimeError("GLFW 初始化失败，请检查图形环境")
+            session.callback(glfw.terminate)
+            glfw.window_hint(glfw.VISIBLE, viewer)
+            glfw.window_hint(glfw.RESIZABLE, False)
+            window = glfw.create_window(width, height, "MuJoCo | Continuous sorting", None, None)
+            if not window:
+                raise RuntimeError("无法创建 OpenGL 窗口")
+            session.callback(glfw.destroy_window, window)
+            glfw.make_context_current(window)
+            glfw.swap_interval(0)
+            width, height = glfw.get_framebuffer_size(window)
+            viewport = mj.MjrRect(0, 0, width, height)
+            camera = mj.MjvCamera()
+            camera.lookat[:] = [-0.35, 0.10, 0.85]
+            camera.distance, camera.azimuth, camera.elevation = 5.8, 90, -48
+            options = mj.MjvOption()
+            options.geomgroup[0] = 0
+            cursor = glfw.get_cursor_pos(window)
+
+        def should_continue():
+            glfw.poll_events()
+            return not (glfw.window_should_close(window) or glfw.get_key(window, glfw.KEY_ESCAPE))
+
+        for episode in range(episodes):
+            trial = replace(config, seed=config.seed + episode)
+            np.random.seed(trial.seed)
+            plan = build_plan(trial, trial.seed)
+            print(f"连续分拣 {episode+1}/{episodes}  {trial.speed_profile}  {trial.disturbance}  "
+                  f"seed={trial.seed}  计划 {len(plan['requests'])} 件（含预热）", flush=True)
+            with ExitStack() as resources:
+                env = MultiArmFactoryPickPlace(
+                    config=trial, plan=plan, has_renderer=False, has_offscreen_renderer=False,
+                    use_camera_obs=False, ignore_done=True, hard_reset=False,
+                )
+                resources.callback(env.close)
+                env.rng = np.random.default_rng(trial.seed)
+                save = record and episode == episodes - 1
+                if viewer or save:
+                    model = env.sim.model._model
+                    # The default viewpoint looks through the rear wall. Hide only
+                    # its visual representation, leaving all collision geometry intact.
+                    model.geom("wall_back").rgba[3] = 0
+                    model.geom_rgba[model.geom_bodyid == model.body("shelf").id, 3] = 0
+                    scene = mj.MjvScene(model, maxgeom=5000)
+                    context = mj.MjrContext(model, mj.mjtFontScale.mjFONTSCALE_150)
+                    resources.callback(context.free)
+                    counts = Counter()
+                    previous_frame = time.monotonic()
+                if save:
+                    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+                    stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+                    path = RESULTS_DIR / f"demo-{trial.speed_profile}-{trial.disturbance}-{stamp}.mp4"
+                    writer = resources.enter_context(imageio.get_writer(
+                        path, fps=trial.control_freq, quality=8, macro_block_size=2,
+                    ))
+                    pixels = np.empty((height, width, 3), dtype=np.uint8)
+
+                def on_step(step, events):
+                    nonlocal cursor, previous_frame
+                    for event in events:
+                        counts[event.get("outcome", event["event"])] += 1
+                    if viewer:
+                        x, y = glfw.get_cursor_pos(window)
+                        dx, dy = (x - cursor[0]) / height, (y - cursor[1]) / height
+                        cursor = x, y
+                        for button, action in ((glfw.MOUSE_BUTTON_LEFT, mj.mjtMouse.mjMOUSE_ROTATE_H),
+                                               (glfw.MOUSE_BUTTON_RIGHT, mj.mjtMouse.mjMOUSE_ZOOM),
+                                               (glfw.MOUSE_BUTTON_MIDDLE, mj.mjtMouse.mjMOUSE_MOVE_H)):
+                            if glfw.get_mouse_button(window, button):
+                                mj.mjv_moveCamera(model, action, dx, dy, scene, camera)
+                    mj.mjv_updateScene(model, env.sim.data._data, options, None, camera,
+                                       mj.mjtCatBit.mjCAT_ALL, scene)
+                    mj.mjr_render(viewport, scene, context)
+                    t = step["time"]
+                    elapsed = t - trial.warmup
+                    phase = "WARMUP" if elapsed <= 0 else "RUN" if elapsed <= trial.duration else "DRAIN"
+                    load = trial.load
+                    if trial.load_end is not None:
+                        load += (trial.load_end - load) * max(0, elapsed) / trial.duration
+                    if phase == "DRAIN":
+                        load = 0
+                    left = (f"{trial.speed_profile}   {trial.disturbance}    {phase}    {t:.2f} s\n"
+                            f"Belt  {step['belt_speed']:.3f} m/s     Load  {load:.1%}")
+                    right = (f"Fed  {counts['released']}     Sorted  {counts['success']}\n"
+                             f"Blocked  {counts['blocked']}     Pool full  {counts['pool_full']}")
+                    for position, text in ((mj.mjtGridPos.mjGRID_TOPLEFT, left),
+                                           (mj.mjtGridPos.mjGRID_TOPRIGHT, right)):
+                        mj.mjr_overlay(mj.mjtFont.mjFONT_NORMAL, position, viewport, text, "", context)
+                    if save:
+                        mj.mjr_readPixels(pixels, None, viewport, context)
+                        writer.append_data(pixels[::-1])
+                    if viewer:
+                        glfw.swap_buffers(window)
+                        time.sleep(max(0, previous_frame + env.control_timestep - time.monotonic()))
+                        previous_frame = time.monotonic()
+
+                records = evaluate_stream(
+                    env, policy_factory, config=trial, on_step=on_step if viewer or save else None,
+                    should_continue=should_continue if viewer else None,
+                )
+            if save and records["steps"]:
+                print(f"演示视频已保存: {path}")
+            if records.get("error") == "stopped":
+                print("演示已停止，未完成的回合不计分。")
+                return
+            summary = summarize_stream(records, trial)
+            if not summary["valid"]:
+                raise RuntimeError(f"本轮无效：{summary['errors']}")
+            rate = summary["sort_rate"]
+            label = "N/A" if rate is None else f"{rate:.1%}"
+            print(f"计量期实放 {summary['released']} 件，正确率 {label}，"
+                  f"吞吐量 {summary['throughput_per_min']:.2f} 件/min，逐件结果 {summary['outcomes']}")
+
+
 def run_demo(
     scene="factory", episodes=1, *, viewer=True, record=False, belt_speed=None,
-    policy_factory=PickPlacePolicy, cycles=None,
+    policy_factory=PickPlacePolicy, cycles=None, config=None,
 ):
     """运行分拣演示。录像保存最后一个回合。"""
     if episodes < 1:
         raise ValueError("episodes must be positive")
+    if config is not None and (scene != "pipeline" or cycles is not None or belt_speed is not None):
+        raise ValueError("streaming requires pipeline without cycles or belt_speed")
+    if scene == "pipeline" and cycles is None and belt_speed is None:
+        run_stream_demo(config or FactoryConfig(speed_profile="V3"), episodes, policy_factory, viewer, record)
+        return
     if scene != "pipeline":
         if cycles is not None:
             raise ValueError("cycles applies only to pipeline")

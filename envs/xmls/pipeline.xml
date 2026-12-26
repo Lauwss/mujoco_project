@@ -70,14 +70,38 @@
       <geom name="leg_1_-1" type="box" pos="3.1200 -0.2600 0.3250" size="0.0350 0.0350 0.3250" material="dark_metal" group="1"/>
       <geom name="leg_1_1" type="box" pos="3.1200 0.2600 0.3250" size="0.0350 0.0350 0.3250" material="dark_metal" group="1"/>
     </body>
-    <body name="inlet_chute" pos="-3.7900 0 1.4200" euler="0 30.00 0">
+    <body name="inlet_chute" pos="-3.912068353 0 1.091514723" euler="0 12.000000000 0">
       <geom name="chute_floor" type="box" pos="0.5600 0.0000 0.0000" size="0.5600 0.2200 0.0120" material="metal" friction="0.15 0.005 0.0001" priority="1" group="1"/>
       <geom name="chute_wall_l" type="box" pos="0.5600 -0.2320 0.0600" size="0.5600 0.0120 0.0600" material="metal" group="1"/>
       <geom name="chute_wall_r" type="box" pos="0.5600 0.2320 0.0600" size="0.5600 0.0120 0.0600" material="metal" group="1"/>
     </body>
-    <site name="pipeline_feed" pos="-3.5600 0.0000 1.3600" size="0.005" rgba="0 0 0 0"/>
-      <geom name="chute_leg_-1" type="box" pos="-3.3050 -0.2400 0.5300" size="0.0200 0.0200 0.5300" material="dark_metal" group="1"/>
-      <geom name="chute_leg_1" type="box" pos="-3.3050 0.2400 0.5300" size="0.0200 0.0200 0.5300" material="dark_metal" group="1"/>
+      <geom name="chute_transition_0" type="box" pos="-2.810142622 0 0.869467980" euler="0 11.750000000 0" size="0.004311725 0.22 0.0001" material="metal" friction="0.05 0.005 0.0001" solref="0.02 1" solimp="0.9 0.95 0.001 0.5 2" priority="1" group="1"/>
+      <geom name="chute_transition_1" type="box" pos="-2.802279464 0 0.867868202" euler="0 11.250000000 0" size="0.004311725 0.22 0.0001" material="metal" friction="0.05 0.005 0.0001" solref="0.02 1" solimp="0.9 0.95 0.001 0.5 2" priority="1" group="1"/>
+      <geom name="chute_transition_2" type="box" pos="-2.794402645 0 0.866337104" euler="0 10.750000000 0" size="0.004311725 0.22 0.0001" material="metal" friction="0.05 0.005 0.0001" solref="0.02 1" solimp="0.9 0.95 0.001 0.5 2" priority="1" group="1"/>
+      <geom name="chute_transition_3" type="box" pos="-2.786512764 0 0.864874801" euler="0 10.250000000 0" size="0.004311725 0.22 0.0001" material="metal" friction="0.05 0.005 0.0001" solref="0.02 1" solimp="0.9 0.95 0.001 0.5 2" priority="1" group="1"/>
+      <geom name="chute_transition_4" type="box" pos="-2.778610424 0 0.863481405" euler="0 9.750000000 0" size="0.004311725 0.22 0.0001" material="metal" friction="0.05 0.005 0.0001" solref="0.02 1" solimp="0.9 0.95 0.001 0.5 2" priority="1" group="1"/>
+      <geom name="chute_transition_5" type="box" pos="-2.770696224 0 0.862157022" euler="0 9.250000000 0" size="0.004311725 0.22 0.0001" material="metal" friction="0.05 0.005 0.0001" solref="0.02 1" solimp="0.9 0.95 0.001 0.5 2" priority="1" group="1"/>
+      <geom name="chute_transition_6" type="box" pos="-2.762770769 0 0.860901753" euler="0 8.750000000 0" size="0.004311725 0.22 0.0001" material="metal" friction="0.05 0.005 0.0001" solref="0.02 1" solimp="0.9 0.95 0.001 0.5 2" priority="1" group="1"/>
+      <geom name="chute_transition_7" type="box" pos="-2.754834661 0 0.859715694" euler="0 8.250000000 0" size="0.004311725 0.22 0.0001" material="metal" friction="0.05 0.005 0.0001" solref="0.02 1" solimp="0.9 0.95 0.001 0.5 2" priority="1" group="1"/>
+      <geom name="chute_transition_8" type="box" pos="-2.746888505 0 0.858598934" euler="0 7.750000000 0" size="0.004311725 0.22 0.0001" material="metal" friction="0.05 0.005 0.0001" solref="0.02 1" solimp="0.9 0.95 0.001 0.5 2" priority="1" group="1"/>
+      <geom name="chute_transition_9" type="box" pos="-2.738932906 0 0.857551560" euler="0 7.250000000 0" size="0.004311725 0.22 0.0001" material="metal" friction="0.05 0.005 0.0001" solref="0.02 1" solimp="0.9 0.95 0.001 0.5 2" priority="1" group="1"/>
+      <geom name="chute_transition_10" type="box" pos="-2.730968471 0 0.856573650" euler="0 6.750000000 0" size="0.004311725 0.22 0.0001" material="metal" friction="0.05 0.005 0.0001" solref="0.02 1" solimp="0.9 0.95 0.001 0.5 2" priority="1" group="1"/>
+      <geom name="chute_transition_11" type="box" pos="-2.722995805 0 0.855665280" euler="0 6.250000000 0" size="0.004311725 0.22 0.0001" material="metal" friction="0.05 0.005 0.0001" solref="0.02 1" solimp="0.9 0.95 0.001 0.5 2" priority="1" group="1"/>
+      <geom name="chute_transition_12" type="box" pos="-2.715015515 0 0.854826517" euler="0 5.750000000 0" size="0.004311725 0.22 0.0001" material="metal" friction="0.05 0.005 0.0001" solref="0.02 1" solimp="0.9 0.95 0.001 0.5 2" priority="1" group="1"/>
+      <geom name="chute_transition_13" type="box" pos="-2.707028210 0 0.854057427" euler="0 5.250000000 0" size="0.004311725 0.22 0.0001" material="metal" friction="0.05 0.005 0.0001" solref="0.02 1" solimp="0.9 0.95 0.001 0.5 2" priority="1" group="1"/>
+      <geom name="chute_transition_14" type="box" pos="-2.699034497 0 0.853358068" euler="0 4.750000000 0" size="0.004311725 0.22 0.0001" material="metal" friction="0.05 0.005 0.0001" solref="0.02 1" solimp="0.9 0.95 0.001 0.5 2" priority="1" group="1"/>
+      <geom name="chute_transition_15" type="box" pos="-2.691034986 0 0.852728493" euler="0 4.250000000 0" size="0.004311725 0.22 0.0001" material="metal" friction="0.05 0.005 0.0001" solref="0.02 1" solimp="0.9 0.95 0.001 0.5 2" priority="1" group="1"/>
+      <geom name="chute_transition_16" type="box" pos="-2.683030286 0 0.852168750" euler="0 3.750000000 0" size="0.004311725 0.22 0.0001" material="metal" friction="0.05 0.005 0.0001" solref="0.02 1" solimp="0.9 0.95 0.001 0.5 2" priority="1" group="1"/>
+      <geom name="chute_transition_17" type="box" pos="-2.675021005 0 0.851678881" euler="0 3.250000000 0" size="0.004311725 0.22 0.0001" material="metal" friction="0.05 0.005 0.0001" solref="0.02 1" solimp="0.9 0.95 0.001 0.5 2" priority="1" group="1"/>
+      <geom name="chute_transition_18" type="box" pos="-2.667007755 0 0.851258925" euler="0 2.750000000 0" size="0.004311725 0.22 0.0001" material="metal" friction="0.05 0.005 0.0001" solref="0.02 1" solimp="0.9 0.95 0.001 0.5 2" priority="1" group="1"/>
+      <geom name="chute_transition_19" type="box" pos="-2.658991145 0 0.850908912" euler="0 2.250000000 0" size="0.004311725 0.22 0.0001" material="metal" friction="0.05 0.005 0.0001" solref="0.02 1" solimp="0.9 0.95 0.001 0.5 2" priority="1" group="1"/>
+      <geom name="chute_transition_20" type="box" pos="-2.650971786 0 0.850628870" euler="0 1.750000000 0" size="0.004311725 0.22 0.0001" material="metal" friction="0.05 0.005 0.0001" solref="0.02 1" solimp="0.9 0.95 0.001 0.5 2" priority="1" group="1"/>
+      <geom name="chute_transition_21" type="box" pos="-2.642950288 0 0.850418819" euler="0 1.250000000 0" size="0.004311725 0.22 0.0001" material="metal" friction="0.05 0.005 0.0001" solref="0.02 1" solimp="0.9 0.95 0.001 0.5 2" priority="1" group="1"/>
+      <geom name="chute_transition_22" type="box" pos="-2.634927263 0 0.850278777" euler="0 0.750000000 0" size="0.004311725 0.22 0.0001" material="metal" friction="0.05 0.005 0.0001" solref="0.02 1" solimp="0.9 0.95 0.001 0.5 2" priority="1" group="1"/>
+      <geom name="chute_transition_23" type="box" pos="-2.626903322 0 0.850208753" euler="0 0.250000000 0" size="0.004311725 0.22 0.0001" material="metal" friction="0.05 0.005 0.0001" solref="0.02 1" solimp="0.9 0.95 0.001 0.5 2" priority="1" group="1"/>
+    <site name="pipeline_feed" pos="-3.5600 0.0000 1.087888392" size="0.005" rgba="0 0 0 0"/>
+      <geom name="chute_leg_-1" type="box" pos="-3.3050 -0.2400 0.477205702" size="0.0200 0.0200 0.477205702" material="dark_metal" group="1"/>
+      <geom name="chute_leg_1" type="box" pos="-3.3050 0.2400 0.477205702" size="0.0200 0.0200 0.477205702" material="dark_metal" group="1"/>
       <geom name="hopper_bottom" type="box" pos="-3.8300 0.0000 1.4400" size="0.1800 0.2200 0.0120" material="metal" group="1"/>
       <geom name="hopper_wall_y_l" type="box" pos="-3.8300 -0.2320 1.5200" size="0.1800 0.0120 0.0900" material="metal" group="1"/>
       <geom name="hopper_wall_y_r" type="box" pos="-3.8300 0.2320 1.5200" size="0.1800 0.0120 0.0900" material="metal" group="1"/>

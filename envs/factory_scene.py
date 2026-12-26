@@ -140,6 +140,30 @@ def load_factory_model(env):
         xml_path=xml_path,
     )
     arena.set_origin([0, 0, 0])
+    if xml_path == STATION_XML_PATH.resolve() and env.config.speed_profile is not None:
+        # Drive only the contact surface. The rails and rollers stay in the world frame.
+        support = arena.worldbody.find("./body[@name='conveyor']")
+        belt = support.find("./geom[@name='belt_surface']") if support is not None else None
+        if belt is None:
+            raise ValueError("pipeline requires belt_surface on the conveyor body")
+        support.remove(belt)
+        surface = ET.SubElement(arena.worldbody, "body", name="moving_belt")
+        # The merged model excludes group 1 from automatic inertia inference.
+        half = np.fromstring(belt.get("size"), sep=" ")
+        mass = 1000.0 * np.prod(2 * half)
+        inertia = mass / 3 * (np.dot(half, half) - half**2)
+        ET.SubElement(surface, "inertial", pos=belt.get("pos"), mass=str(mass),
+                      diaginertia=" ".join(map(str, inertia)))
+        ET.SubElement(surface, "joint", name="belt_slide", type="slide", axis="1 0 0", limited="false")
+        surface.append(belt)
+        ET.SubElement(arena.contact, "exclude", body1="conveyor", body2="moving_belt")
+        actuator = arena.root.find("actuator")
+        if actuator is None:
+            actuator = ET.SubElement(arena.root, "actuator")
+        ET.SubElement(
+            actuator, "velocity", name="belt_drive", joint="belt_slide",
+            kv="60000", ctrlrange="0 10", forcerange="-50000 50000",
+        )
     env.bin_size = arena.table_full_size
     env.visual_objects = []
     env._construct_objects()
@@ -148,6 +172,14 @@ def load_factory_model(env):
         mujoco_robots=[robot.robot_model for robot in env.robots],
         mujoco_objects=[*env.objects, *getattr(env, "stored_cans", ())],
     )
+    if getattr(env, "streaming", False):
+        # Bound scratch memory for the world, clearance and release probes. Legacy
+        # njmax/nconmax settings reserve several GB per MjData on Windows.
+        size = env.model.root.find("size")
+        if size is not None:
+            size.attrib.pop("njmax", None)
+            size.attrib.pop("nconmax", None)
+            size.set("memory", "128M")
     if xml_path == STATION_XML_PATH.resolve() and _repair_station_xml not in env._xml_processors:
         env._xml_processors.insert(0, _repair_station_xml)
     env._get_placement_initializer()

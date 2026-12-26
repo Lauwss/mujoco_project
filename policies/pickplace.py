@@ -10,6 +10,18 @@ from controllers.cartesian_pid import CartesianPID
 from controllers.panda import ArmCommand
 
 
+def select_target(arm_index, candidates, pickup_range):
+    """Pick the furthest downstream eligible can, breaking ties by plan ID."""
+    start, end = pickup_range
+    eligible = (
+        (-item["position"][0], item["item_id"])
+        for item in candidates
+        if item["arm"] == arm_index and item["on_belt"] and not item["locked"]
+        and start <= item["position"][0] <= end
+    )
+    return min(eligible, default=(None, None))[1]
+
+
 @dataclass(frozen=True)
 class GraspObjectGeometry:
     """Upright cylinder dimensions and graspable band relative to its origin, in metres."""
