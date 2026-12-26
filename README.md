@@ -4,7 +4,7 @@
 
 ## 分拣流程
 
-1. **混合上料**。将不同类别的物体送上传送带，使它们依次经过各机械臂的抓取工位。
+1. **混合上料**。将不同类别的物体送上传送带，使它们依次经过各机械臂的抓取工位。`pipeline-mixed` 场景中罐头还会以正立和横放两种形态上料，形态由滑槽与传送带的物理接触形成。
 2. **识别与分配**。各机械臂根据观测识别经过工位的物体，从中选择自己负责的类别。类别配置同时确定目标储物区。
 3. **抓取与投放**。机械臂根据观测更新动作，在抓取范围内夹起目标物体，搬运至对应的储物区并松开夹爪。
 4. **记录结果**。按物体记录正确投放、漏抓、掉落和错放，并记录分拣耗时。
@@ -70,7 +70,9 @@ conda run -n mujoco --no-capture-output python run.py trace --policy baseline
 
 `pipeline` 是多臂测试环境。蓝、绿、橙三只罐头依次从共用送料口沿滑槽进入带面中心线，并随传送带经过三个工位。每台机械臂按罐头身份分工，每张分拣台保留一个同色目标箱。
 
-`pipeline` 分开记录输送等待和作业时间。罐头进入对应机械臂的接件区时开始作业计时，每台臂最多作业 500 控制步。输送时限按带速和到工位的距离计算。三台都有结果后结束回合，并输出各臂及整轮结果。三台都投放成功才算整轮成功。
+`pipeline-mixed` 沿用同一场景和机械臂分工，但每个三件上料组由固定种子安排 1 只正立罐和 2 只横放罐（罐轴分别沿流向和垂直流向）。罐头在现有滑槽靠近带面的出口处按目标姿态由物理释放，靠重力、滑槽和带面接触落稳后再进入输送判定；传送带只驱动沿流向位移，并抑制带面上的姿态翻转和横向漂移，使落稳后的形态保持到抓取工位。混合任务中每只料箱按两件容量循环，成功高度按正立/横放分别判定。原有 `pipeline` 场景保持全直立行为不变。
+
+`pipeline` 和 `pipeline-mixed` 分开记录输送等待和作业时间。罐头进入对应机械臂的接件区时开始作业计时，每台臂最多作业 500 控制步。输送时限按带速和到工位的距离计算。三台都有结果后结束回合，并输出各臂及整轮结果。三台都投放成功才算整轮成功。
 
 ## 项目架构
 
@@ -132,6 +134,7 @@ conda run -n mujoco --no-capture-output python run.py trace --policy baseline
 | [`simulation/factory_config.py`](simulation/factory_config.py) | 工厂仿真的机械臂、控制频率、带速和补料时间配置。 |
 | [`controllers/panda.py`](controllers/panda.py) | 读取 Panda 的末端和关节状态，将末端目标与夹爪指令转换为 robosuite 动作。 |
 | [`policies/pickplace.py`](policies/pickplace.py) | 根据当前观测生成单罐抓取指令。 |
+| [`policies/posture_pickplace.py`](policies/posture_pickplace.py) | 按 `can_quat` 区分正立和横放罐头，复用原状态机并补充横放罐夹持窗口判定。 |
 | [`run.py`](run.py) | 演示、录像、诊断和流水线验收的统一入口。 |
 | [`scripts/`](scripts/) | 演示、诊断和验收的具体实现。 |
 | [`scripts/diagnostics.py`](scripts/diagnostics.py) | 环境自检、流水线验收、策略诊断和可达性检查。 |
@@ -190,6 +193,15 @@ conda run -n mujoco --no-capture-output python run.py demo --scene factory --epi
 # 打开三臂流水线测试环境
 conda run -n mujoco --no-capture-output python run.py demo --scene pipeline --episodes 1 --belt-speed 0.1
 
+# 无窗口运行三臂混合形态分拣（默认每臂 3 件）
+conda run -n mujoco --no-capture-output python run.py demo --scene pipeline-mixed --episodes 1 --seed 0
+
+# 高速多罐演示：0.1 m/s、每色 6 只罐头同时在途，三臂连续并行作业
+conda run -n mujoco --no-capture-output python run.py demo --scene pipeline-mixed --belt-speed 0.1 --cans-per-color 6 --seed 0
+
+# 三档带速下验收混合形态分拣
+conda run -n mujoco --no-capture-output python run.py benchmark --scene pipeline-mixed --policy mixed-posture --episodes 8
+
 # 无窗口运行静态分拣并录制最后一回合
 conda run -n mujoco --no-capture-output python run.py demo --scene static --episodes 10 --no-viewer --record
 
@@ -198,5 +210,5 @@ conda run -n mujoco --no-capture-output python run.py diagnose
 conda run -n mujoco --no-capture-output python run.py reachability
 ```
 
-演示的 `--scene` 可选 `factory`、`pipeline` 或 `static`。`trace` 支持 `factory` 和 `static`，`benchmark` 和 `verify` 使用 `factory`。`--record` 可与窗口模式一起使用，视频写入 `results/pickplace_demo.mp4`。
+演示的 `--scene` 可选 `factory`、`pipeline`、`pipeline-mixed` 或 `static`。`trace` 支持 `factory` 和 `static`，`benchmark` 支持 `factory`（默认）和 `pipeline-mixed`，`verify` 使用 `factory`。`pipeline-mixed` 演示使用 `mixed-posture` 策略（默认即为该策略），有窗口时持续补料运行。`demo` 的 `--cans-per-color` 默认为 1，仅对 `pipeline` 场景生效；设为 6 时每色 6 只罐头同时在途循环，按颜色轮转补料以减少同色等待，并使用演示专用抓取/等待参数，用于展示三臂连续协同忙线，不影响默认验收条件。`--record` 可与窗口模式一起使用，视频写入 `results/pickplace_demo.mp4`。
 

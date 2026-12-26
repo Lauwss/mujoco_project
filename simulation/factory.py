@@ -14,7 +14,7 @@ from envs.factory_scene import (
     load_factory_model,
     station_arm_positions,
 )
-from simulation.conveyor import HIDE_POS, UPRIGHT, Conveyor
+from simulation.conveyor import CAN_HALF_HEIGHT, HIDE_POS, UPRIGHT, Conveyor
 from simulation.factory_config import FactoryConfig
 
 
@@ -84,12 +84,32 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
     can_names = MULTI_CAN_NAMES
     target_bin_centers = STATION_BIN_CENTERS
     success_z_limits = (0.79, 0.93)
+    mixed_lying_z_limits = (0.775, 0.95)
+    mixed_bin_capacity = 2
+    mixed_drop_slot_offsets = ((0.0, -0.052), (0.0, 0.052))
     standby_height = 1.15
     bin_capacity = 4
 
-    def __init__(self, belt_speed=None, feed_delay_steps=None, *, config=None, scene="pipeline", **kwargs):
+    def __init__(
+        self, belt_speed=None, feed_delay_steps=None, *, config=None, scene="pipeline",
+        posture_mode="upright", cans_per_color=1, **kwargs,
+    ):
         if scene != "pipeline":
             raise ValueError("multi-arm factory requires the pipeline scene")
+        if isinstance(cans_per_color, bool) or not isinstance(cans_per_color, (int, np.integer)) or cans_per_color < 1:
+            raise ValueError("cans_per_color must be a positive integer")
+        cans_per_color = int(cans_per_color)
+        arm_count = len(STATION_MATERIALS)
+        self.cans_per_color = cans_per_color
+        self.can_names = ("Can",) + tuple(
+            f"Can{index}" for index in range(1, arm_count * cans_per_color)
+        )
+        self.can_color_indices = tuple(index % arm_count for index in range(len(self.can_names)))
+        self.arm_count = arm_count
+        self.arm_first_cans = tuple(
+            next(index for index, color in enumerate(self.can_color_indices) if color == arm)
+            for arm in range(arm_count)
+        )
         config = config or FactoryConfig()
         overrides = {}
         if belt_speed is not None:
@@ -104,17 +124,18 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
             overrides["feed_delay_seconds"] = feed_delay_steps / config.control_freq
         self.config = replace(config, **overrides)
         self.scene = scene
+        self.posture_mode = posture_mode
         self.arena_xml_path = STATION_XML_PATH
         self.arm_base_positions = tuple(station_arm_positions())
         # Centerline grasp targets verified at these offsets from each arm.
         self.pickup_ranges = tuple((x - 0.15, x - 0.05) for x, _, _ in self.arm_base_positions)
 
-        robots = kwargs.pop("robots", [self.config.robot] * len(self.can_names))
+        robots = kwargs.pop("robots", [self.config.robot] * arm_count)
         if isinstance(robots, str):
-            robots = [robots] * len(self.can_names)
+            robots = [robots] * arm_count
         robots = list(robots)
-        if len(robots) != len(self.can_names):
-            raise ValueError("multi-arm factory requires one robot per can")
+        if len(robots) != arm_count:
+            raise ValueError("multi-arm factory requires one robot per colour")
         control_freq = kwargs.pop("control_freq", self.config.control_freq)
         delay_steps = math.ceil(self.config.feed_delay_seconds * control_freq - 1e-10)
         self.conveyor = Conveyor(
@@ -122,6 +143,9 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
             delay_steps,
             can_names=self.can_names,
             inlet_site="pipeline_feed",
+            posture_mode=posture_mode,
+            can_colors=self.can_color_indices if cans_per_color > 1 else None,
+            recycle_missed=cans_per_color > 1,
         )
         kwargs.setdefault("ignore_done", True)
         # PickPlaceCan forces one active Can out of robosuite's four standard
@@ -139,11 +163,16 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
         self.objects = [CanObject(name=name) for name in self.can_names]
         self.stored_cans = [
             CanObject(name=f"StoredCan{arm}_{slot}")
-            for arm in range(len(self.can_names)) for slot in range(self.bin_capacity)
+            for arm in range(self.arm_count) for slot in range(self.bin_capacity)
         ]
-        for arm, (can, material) in enumerate(zip(self.objects, STATION_MATERIALS)):
+        for index, can in enumerate(self.objects):
+            material = STATION_MATERIALS[self.can_color_indices[index]]
+            for geom in can.get_obj().iter("geom"):
+                if geom.get("name") in can.visual_geoms:
+                    geom.set("material", material)
+        for arm, material in enumerate(STATION_MATERIALS):
             first = arm * self.bin_capacity
-            for obj in [can, *self.stored_cans[first:first + self.bin_capacity]]:
+            for obj in self.stored_cans[first:first + self.bin_capacity]:
                 for geom in obj.get_obj().iter("geom"):
                     if geom.get("name") in obj.visual_geoms:
                         geom.set("material", material)
@@ -157,7 +186,7 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
             model.geom_name2id(name) for can in self.stored_cans for name in can.contact_geoms
         }
         bounds = []
-        for index in range(len(self.can_names)):
+        for index in range(self.arm_count):
             prefix = f"sortbox_{index}_1"
             low_walls = [model.geom_name2id(f"{prefix}_{axis}-1") for axis in ("x", "y")]
             high_walls = [model.geom_name2id(f"{prefix}_{axis}1") for axis in ("x", "y")]
@@ -169,8 +198,8 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
 
     def _reset_internal(self):
         super()._reset_internal()
-        self._bin_counts = [0] * len(self.can_names)
-        for index in range(len(self.can_names)):
+        self._bin_counts = [0] * self.arm_count
+        for index in range(self.arm_count):
             self._clear_bin(index)
 
     def _clear_bin(self, index):
@@ -185,10 +214,13 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
 
     def sample_drop_xy(self, index):
         """Choose a reachable, unoccupied drop point in world metres for one work item."""
-        if self._bin_counts[index] == self.bin_capacity:
+        capacity = self.mixed_bin_capacity if self.posture_mode == "mixed" else self.bin_capacity
+        if self._bin_counts[index] == capacity:
             self._clear_bin(index)
+        if self.posture_mode == "mixed":
+            return self._sample_mixed_drop_xy(index)
 
-        radius = self.objects[index].horizontal_radius
+        radius = self.objects[self.arm_first_cans[index]].horizontal_radius
         lower, upper = self._target_bin_xy_bounds[index]
         lower, upper = lower + radius + 0.006, upper - radius - 0.006
         center = self.target_bin_placements[index, :2]
@@ -204,31 +236,68 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
                     return xy
         return None
 
-    def complete_item(self, index, *, placed, refeed):
+    def _sample_mixed_drop_xy(self, index):
+        lower, upper = self._target_bin_xy_bounds[index]
+        margin = 0.006
+        # Lying cans keep their grasp orientation, so reserve a circle that
+        # contains either horizontal axis direction.
+        footprint_radius = CAN_HALF_HEIGHT
+        low = lower + footprint_radius + margin
+        high = upper - footprint_radius - margin
+        center = self.target_bin_placements[index, :2]
+        slots = center + np.asarray(self.mixed_drop_slot_offsets)
+        first = index * self.bin_capacity
+        stored = self.stored_cans[first:first + self._bin_counts[index]]
+        occupied = np.asarray([
+            self.sim.data.body_xpos[self.sim.model.body_name2id(can.root_body), :2] for can in stored
+        ])
+        gap = 0.008
+        for attempt in range(2):
+            for candidates in (slots[np.random.permutation(len(slots))], np.random.uniform(low, high, size=(32, 2))):
+                for point in candidates:
+                    xy = np.clip(point + np.random.uniform([-0.002, -0.002], [0.002, 0.002]), low, high)
+                    if not len(occupied) or np.all(np.linalg.norm(occupied - xy, axis=1) >= 2 * footprint_radius + gap):
+                        return xy
+            if attempt == 0 and self._bin_counts[index] > 0:
+                self._clear_bin(index)
+                occupied = np.empty((0, 2))
+            else:
+                break
+        return None
+
+    def complete_item(self, index, *, placed, refeed, can_index=None):
         """Transfer a landed can to storage and retire the active conveyor item."""
+        if can_index is None:
+            can_index = index
         if placed:
             archive = self.stored_cans[index * self.bin_capacity + self._bin_counts[index]]
-            source, target = self.objects[index].joints[0], archive.joints[0]
+            source, target = self.objects[can_index].joints[0], archive.joints[0]
             self.sim.data.set_joint_qpos(target, self.sim.data.get_joint_qpos(source).copy())
             self.sim.data.set_joint_qvel(target, self.sim.data.get_joint_qvel(source).copy())
             self._bin_counts[index] += 1
-        self.conveyor.retire_can(index, refeed=refeed)
+        self.conveyor.retire_can(can_index, refeed=refeed)
 
-    def _arm_success(self, index):
-        name = self.can_names[index]
+    def _arm_success(self, index, can_index=None):
+        if can_index is None:
+            can_index = index
+        name = self.can_names[can_index]
         position = self.sim.data.body_xpos[self.obj_body_id[name]]
         lower, upper = self._target_bin_xy_bounds[index]
-        can = self.objects[index]
+        can = self.objects[can_index]
         gripper = self.robots[index].gripper["right"]
+        z_limits = self.success_z_limits
+        if self.posture_mode == "mixed" and self.conveyor.posture(can_index) != "upright":
+            z_limits = self.mixed_lying_z_limits
         return bool(
             np.all((lower < position[:2]) & (position[:2] < upper))
-            and self.success_z_limits[0] <= position[2] <= self.success_z_limits[1]
+            and z_limits[0] <= position[2] <= z_limits[1]
             and self.check_contact(can, f"sortbox_{index}_1_bottom")
             and not self.check_contact(gripper, can)
         )
 
     def _check_success(self):
-        successes = [self._arm_success(index) for index in range(len(self.can_names))]
-        self.objects_in_bins[:] = [int(value) for value in successes]
+        successes = [self._arm_success(index) for index in range(self.arm_count)]
+        self.objects_in_bins[:] = 0
+        self.objects_in_bins[:len(successes)] = [int(value) for value in successes]
         self.arm_successes = tuple(successes)
         return all(successes)

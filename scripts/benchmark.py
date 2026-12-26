@@ -7,7 +7,8 @@ from statistics import fmean
 import numpy as np
 
 from controllers.panda import ArmCommand
-from simulation.factory import FactoryLinePickPlace
+from policies.posture_pickplace import can_tilt_degrees
+from simulation.factory import FactoryLinePickPlace, MultiArmFactoryPickPlace
 from simulation.factory_config import BENCHMARK_BELT_SPEEDS, FactoryConfig
 from simulation.pickplace import PickPlaceSimulation
 
@@ -19,6 +20,8 @@ class TrialResult:
     arm_results: tuple["TrialResult", ...] = ()
     transport_seconds: float | None = None
     item_outcomes: tuple[tuple[str, int], ...] = ()
+    posture_outcomes: tuple[tuple[str, str], ...] = ()
+    posture_tilts: tuple[float, ...] = ()
 
 
 OUTCOME_LABELS = {
@@ -50,7 +53,25 @@ def format_trial_result(result):
             details = "、".join(f"{OUTCOME_LABELS[outcome]} {count} 件" for outcome, count in counts.items())
             label = f"机械臂 {index} 投放 {successes} 件"
             arms.append(f"{label}（{details}）" if details else label)
-        return f"整轮{summary}。{'，'.join(arms)}"
+        text = f"整轮{summary}。{'，'.join(arms)}"
+        if any(arm.posture_outcomes for arm in result.arm_results):
+            posture_counts = Counter()
+            posture_success = Counter()
+            tilts = []
+            for arm in result.arm_results:
+                for posture, outcome in arm.posture_outcomes:
+                    posture_counts[posture] += 1
+                    if outcome == "success":
+                        posture_success[posture] += 1
+                tilts.extend(arm.posture_tilts)
+            posture_text = "，".join(
+                f"{POSTURE_LABELS.get(posture, posture)} 成功 {posture_success[posture]}/{count}"
+                for posture, count in posture_counts.items()
+            )
+            if tilts:
+                posture_text += f"；倾角 {min(tilts):.1f}°–{max(tilts):.1f}°"
+            text += f"。姿态：{posture_text}"
+        return text
     arms = "，".join(
         f"机械臂 {index} {OUTCOME_LABELS[arm.outcome]}"
         f"（等料 {arm.transport_seconds:.2f} s，作业 {arm.seconds:.2f} s）"
@@ -59,15 +80,15 @@ def format_trial_result(result):
     return f"整轮{summary}。{arms}"
 
 
-def _arm_outcome_after_step(sim, index, policy, previous_state, grasp_confirmed, missed, done):
+def _arm_outcome_after_step(sim, index, policy, previous_state, grasp_confirmed, missed, done, can_index=None):
     if missed:
         return "conveyor_miss", grasp_confirmed
     if previous_state == "GRASP" and policy.state == "LIFT":
-        _, grasp_confirmed = sim.gripper_contacts(index)
+        _, grasp_confirmed = sim.gripper_contacts(index, can_index)
         if not grasp_confirmed:
             return "grasp_timeout", grasp_confirmed
     if grasp_confirmed and (sim.single_arm or previous_state == "RELEASE" or policy.state == "RELEASE"):
-        placed = sim.succeeded() if sim.single_arm else sim.env._arm_success(index)
+        placed = sim.succeeded() if sim.single_arm else sim.env._arm_success(index, can_index=can_index)
         if placed:
             return "success", grasp_confirmed
     if policy.state == "DONE":
@@ -90,6 +111,11 @@ def evaluate_trial(env, policy_factory, *, max_steps=500, on_step=None, cycles=1
     drop_xys = sim.drop_xys if sim.single_arm else [env.sample_drop_xy(index) for index in range(arm_count)]
     policies = [policy_factory(drop_xy) for drop_xy in drop_xys]
     outcomes = [Counter() for _ in policies]
+    posture_outcomes = [[] for _ in policies]
+    posture_tilts = [[] for _ in policies]
+    item_postures = [None] * arm_count
+    item_tilts = [None] * arm_count
+    item_can_indices = [None] * arm_count
     completed = [0] * arm_count
     work_seconds = [0.0] * arm_count
     transport_seconds = [0.0] * arm_count
@@ -119,11 +145,24 @@ def evaluate_trial(env, policy_factory, *, max_steps=500, on_step=None, cycles=1
         if sim.single_arm:
             work_seconds[index] = elapsed
             return
+        can_index = item_can_indices[index]
+        if can_index is None:
+            can_index = active_cans[index] if active_cans[index] is not None else index
+        posture = None
+        tilt = item_tilts[index]
+        if getattr(env, "posture_mode", None) == "mixed":
+            posture = item_postures[index] or env.conveyor.posture(can_index)
         start = first_times[index]
         start = elapsed if start is None else start
         work_seconds[index] += elapsed - start
         transport_seconds[index] += start - queued_at[index]
-        env.complete_item(index, placed=outcome == "success", refeed=pending(index))
+        env.complete_item(index, placed=outcome == "success", refeed=pending(index), can_index=can_index)
+        if posture is not None:
+            posture_outcomes[index].append((posture, outcome))
+            if tilt is not None:
+                posture_tilts[index].append(tilt)
+        item_postures[index] = item_tilts[index] = None
+        item_can_indices[index] = None
         first_steps[index] = first_times[index] = None
         grasp_confirmed[index] = False
         queued_at[index] = elapsed
@@ -136,19 +175,25 @@ def evaluate_trial(env, policy_factory, *, max_steps=500, on_step=None, cycles=1
             break
         before = sim.observations
         previous_states = [policy.state for policy in policies]
-        on_belt = None if sim.single_arm else env.conveyor.on_belt_flags()
-        visible = None if sim.single_arm else env.conveyor.visible_flags()
+        active_cans = None if sim.single_arm else [sim.active_can_index(index) for index in range(arm_count)]
+        on_belt_flags = None if sim.single_arm else env.conveyor.on_belt_flags()
         commands = []
         grasping = [False] * arm_count
         for index, (policy, observation) in enumerate(zip(policies, before)):
             finished = False
             if pending(index) and first_steps[index] is None:
                 start, end = pickup_ranges[index]
-                if visible[index] and fed_at[index] is None:
+                active_can = active_cans[index] if active_cans is not None else None
+                active_on_belt = active_can is not None and on_belt_flags[active_can]
+                if observation.can_visible and fed_at[index] is None:
                     fed_at[index] = elapsed
-                if observation.can_visible and on_belt[index] and start <= observation.can_pos[0] <= end:
+                if observation.can_visible and active_on_belt and start <= observation.can_pos[0] <= end:
                     first_steps[index] = step
                     first_times[index] = elapsed
+                    item_can_indices[index] = active_can
+                    if getattr(env, "posture_mode", None) == "mixed":
+                        item_postures[index] = env.conveyor.posture(active_can)
+                        item_tilts[index] = can_tilt_degrees(observation.can_quat)
                     if pickup_orientations[index] is None:
                         pickup_orientations[index] = observation.arm.eef_rpy
                     if completed[index]:
@@ -188,13 +233,22 @@ def evaluate_trial(env, policy_factory, *, max_steps=500, on_step=None, cycles=1
             target = observation.arm.eef_pos
             target_rpy = None
             if not sim.single_arm and completed[index]:
-                # Clear the belt before restoring the pickup posture for the next item.
-                cleared_belt[index] |= target[2] >= env.standby_height - 0.02
-                if cleared_belt[index]:
-                    target = standby_positions[index]
-                    target_rpy = standby_orientations[index]
+                if getattr(env, "posture_mode", None) == "mixed":
+                    # Return to the standby point first without rotating at the
+                    # bin, then restore the pickup orientation there.
+                    standby_target = standby_positions[index]
+                    cleared_belt[index] |= float(np.linalg.norm(target - standby_target)) < 0.05
+                    target = standby_target
+                    if cleared_belt[index]:
+                        target_rpy = standby_orientations[index]
                 else:
-                    target = [*target[:2], env.standby_height]
+                    # Clear the belt before restoring the pickup posture for the next item.
+                    cleared_belt[index] |= target[2] >= env.standby_height - 0.02
+                    if cleared_belt[index]:
+                        target = standby_positions[index]
+                        target_rpy = standby_orientations[index]
+                    else:
+                        target = [*target[:2], env.standby_height]
             commands.append(ArmCommand(target, gripper=-1.0, target_rpy=target_rpy))
 
         if not any(pending(index) for index in range(arm_count)):
@@ -217,8 +271,13 @@ def evaluate_trial(env, policy_factory, *, max_steps=500, on_step=None, cycles=1
         for index, policy in enumerate(policies):
             if not pending(index):
                 continue
+            if active_cans is None:
+                can_index = index
+            else:
+                can_index = item_can_indices[index] if item_can_indices[index] is not None else active_cans[index]
+            item_missed = can_index in missed if can_index is not None else False
             if first_steps[index] is None:
-                if index in missed:
+                if item_missed:
                     finish(index, "conveyor_miss")
                 elif done:
                     finish(index, "episode_ended")
@@ -227,7 +286,8 @@ def evaluate_trial(env, policy_factory, *, max_steps=500, on_step=None, cycles=1
                 finish(index, "unexpected_collision")
                 continue
             outcome, grasp_confirmed[index] = _arm_outcome_after_step(
-                sim, index, policy, previous_states[index], grasp_confirmed[index], index in missed, done,
+                sim, index, policy, previous_states[index], grasp_confirmed[index], item_missed, done,
+                can_index=can_index,
             )
             if outcome is not None:
                 finish(index, outcome)
@@ -242,6 +302,8 @@ def evaluate_trial(env, policy_factory, *, max_steps=500, on_step=None, cycles=1
             outcome, work_seconds[index] / max(1, count),
             transport_seconds=transport_seconds[index] / max(1, count),
             item_outcomes=tuple(counts.items()) if cycles != 1 else (),
+            posture_outcomes=tuple(posture_outcomes[index]),
+            posture_tilts=tuple(posture_tilts[index]),
         ))
     outcome = "stopped" if stopped else "success" if all(result.outcome == "success" for result in results) else "arm_failure"
     return TrialResult(outcome, elapsed, tuple(results))
@@ -277,3 +339,61 @@ def run_benchmark(policy_factory, episodes):
             if outcome not in {"success", "arm_failure", "transport_timeout"}
         ))
         print(f"  总耗时 {total_time:.2f} s，成功回合平均耗时 {mean_success}")
+
+
+POSTURE_LABELS = {
+    "upright": "正立",
+    "lying": "横放",
+    "tilted": "倾斜",
+    "unsettled": "未稳定",
+}
+
+
+def run_mixed_benchmark(policy_factory, episodes):
+    """Evaluate the mixed-posture three-arm pipeline at all benchmark belt speeds."""
+    for speed in BENCHMARK_BELT_SPEEDS:
+        env = MultiArmFactoryPickPlace(
+            config=FactoryConfig(belt_speed=speed),
+            posture_mode="mixed",
+            has_renderer=False, has_offscreen_renderer=False, use_camera_obs=False,
+            ignore_done=True, hard_reset=False,
+        )
+        try:
+            trials = []
+            print(f"带速 {speed:.2f} m/s")
+            for seed in range(episodes):
+                env.rng = np.random.default_rng(seed)
+                np.random.seed(seed)
+                result = evaluate_trial(env, policy_factory, cycles=3)
+                trials.append(result)
+                print(f"  回合 {seed + 1}/{episodes}  {format_trial_result(result)}")
+        finally:
+            env.close()
+
+        item_counts = Counter()
+        posture_counts = Counter()
+        posture_success = Counter()
+        for trial in trials:
+            for arm in trial.arm_results:
+                for posture, outcome in arm.posture_outcomes:
+                    posture_counts[posture] += 1
+                    item_counts[outcome] += 1
+                    if outcome == "success":
+                        posture_success[posture] += 1
+        total_items = sum(posture_counts.values())
+        successful_rounds = sum(trial.outcome == "success" for trial in trials)
+        successful_times = [trial.seconds for trial in trials if trial.outcome == "success"]
+        mean_success = f"{fmean(successful_times):.2f} s" if successful_times else "—"
+        successes = item_counts["success"]
+        print(f"  整轮成功 {successful_rounds}/{episodes}")
+        print(f"  物件成功 {successes}/{total_items} ({successes / max(1, total_items):.1%})")
+        print("  姿态: " + "，".join(
+            f"{POSTURE_LABELS.get(posture, posture)} 成功 {posture_success[posture]}/{count}"
+            for posture, count in posture_counts.items()
+        ))
+        failures = "，".join(
+            f"{OUTCOME_LABELS.get(outcome, outcome)} {count}"
+            for outcome, count in item_counts.items() if outcome != "success"
+        )
+        print(f"  失败: {failures or '无'}")
+        print(f"  总耗时 {sum(trial.seconds for trial in trials):.2f} s，成功回合平均耗时 {mean_success}")
