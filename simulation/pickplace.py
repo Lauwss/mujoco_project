@@ -22,6 +22,7 @@ class PickPlaceObservation:
     palm_clearance_at: Callable[[np.ndarray], float] | None = None
     finger_contact: bool | None = None
     both_fingerpads_in_contact: bool | None = None
+    item_id: int | None = None
 
 
 class PickPlaceSimulation:
@@ -30,6 +31,7 @@ class PickPlaceSimulation:
         self.arms = [PandaArm(env, index) for index in range(len(env.robots))]
         self.arm = self.arms[0]
         self.single_arm = len(self.arms) == 1
+        self._stream = getattr(getattr(env, "config", None), "speed_profile", None) is not None
         if self.single_arm:
             self.can_names = (env.objects[env.object_id].name,)
             self.can_color_indices = (0,)
@@ -89,6 +91,8 @@ class PickPlaceSimulation:
         return values
 
     def active_can_index(self, arm_index=0):
+        if self._stream:
+            return self._target_slots[arm_index]
         return self._active_can_indices[arm_index]
 
     def _select_active_cans(self, visible):
@@ -121,9 +125,46 @@ class PickPlaceSimulation:
                         active = None
             self._active_can_indices[arm_index] = active
 
+    def candidates(self):
+        """Snapshot each active item in world coordinates without changing its binding."""
+        conveyor = self.env.conveyor
+        on_belt = self._last_sample[1].get("conveyor_can_on_belt", ())
+        return tuple(
+            dict(item_id=item, arm=arm, position=conveyor.can_position(slot),
+                 on_belt=on_belt[slot], locked=item in self._target_ids)
+            for item, slot, arm in conveyor.active_items()
+        )
+
+    def bind_targets(self, ids):
+        """Validate the whole assignment before exposing any new target to a policy."""
+        if not self._stream or self.observation is None:
+            raise RuntimeError("bind_targets requires a reset stream simulation")
+        ids = tuple(ids)
+        if len(ids) != len(self.arms):
+            raise ValueError("expected one optional item ID per arm")
+        active = {item: (slot, arm) for item, slot, arm in self.env.conveyor.active_items()}
+        slots = []
+        for arm, item in enumerate(ids):
+            if item is None:
+                slots.append(None)
+            elif item not in active or active[item][1] != arm:
+                raise ValueError("target ID must be active and assigned to its own arm")
+            else:
+                slots.append(active[item][0])
+        self._target_ids = ids
+        self._target_slots = tuple(slots)
+        return self._sample(*self._last_sample)
+
     def _sample(self, obs, info):
+        if self._stream:
+            self._last_sample = (obs, info)
         visible = self._visibility(info)
-        self._select_active_cans(visible)
+        if self._stream:
+            target_slots = self._target_slots
+        else:
+            self._select_active_cans(visible)
+            target_slots = tuple(self._active_can_indices)
+            self._target_slots = target_slots
         model = self.env.sim.model._model
         data = self.env.sim.data._data
         finger_contacts = set()
@@ -131,48 +172,39 @@ class PickPlaceSimulation:
             can_geom, finger_geom = contact.geom1, contact.geom2
             if can_geom in self._finger_geoms:
                 can_geom, finger_geom = finger_geom, can_geom
-            can_index = self._can_geom_to_index.get(can_geom)
-            if (
-                can_index is not None and finger_geom in self._finger_geoms
-                and self._arm_geoms.get(finger_geom) == self.can_color_indices[can_index]
-            ):
-                finger_contacts.add(can_index)
+            slot = self._can_geoms.get(can_geom)
+            arm = self._arm_geoms.get(finger_geom)
+            if slot is not None and finger_geom in self._finger_geoms and arm is not None:
+                if target_slots[arm] == slot:
+                    finger_contacts.add(arm)
 
         observations = []
-        for arm_index, arm in enumerate(self.arms):
-            active = self._active_can_indices[arm_index]
-            if active is None:
-                can_pos = can_quat = None
-                finger_contact = None
-                both_fingerpads = None
-                clearance = None
-                can_visible = None
-            else:
-                name = self.can_names[active]
+        for index, (arm, slot) in enumerate(zip(self.arms, target_slots)):
+            can_pos = can_quat = None
+            if slot is not None:
+                name = self.can_names[slot]
                 can_pos, can_quat = obs.get(name + "_pos"), obs.get(name + "_quat")
-                finger_contact = active in finger_contacts if can_pos is not None else None
-                both_fingerpads = self.gripper_contacts(arm_index, active)[1] if finger_contact else finger_contact
-                palm_id = self._palm_geom_ids[arm_index]
-                can_ids = self.env.obj_geom_id[name]
-                geom_ids = None if palm_id is None or len(can_ids) == 0 else np.array([palm_id, *can_ids])
-                clearance = None
-                if geom_ids is not None and can_pos is not None and visible[active]:
-                    clearance = partial(
-                        self._palm_clearance_at, model, self._clearance_data, geom_ids,
-                        data.geom_xpos[geom_ids], data.geom_xmat[geom_ids],
-                    )
-                can_visible = visible[active] if can_pos is not None else None
+            finger_contact = index in finger_contacts if can_pos is not None else None
+            both_fingerpads = self.gripper_contacts(index)[1] if finger_contact else finger_contact
+            geom_ids = self._palm_can_geoms.get((index, slot))
+            clearance = None
+            if geom_ids is not None and can_pos is not None and visible[slot]:
+                clearance = partial(
+                    self._palm_clearance_at, model, self._clearance_data, geom_ids,
+                    data.geom_xpos[geom_ids], data.geom_xmat[geom_ids],
+                )
             observations.append(PickPlaceObservation(
                 time=self.env.cur_time,
                 arm=arm.read(obs),
                 can_pos=can_pos.copy() if can_pos is not None else None,
                 can_quat=can_quat.copy() if can_quat is not None else None,
-                can_visible=can_visible,
+                can_visible=visible[slot] if can_pos is not None else None,
                 belt_speed=info.get("belt_speed", getattr(self.env, "belt_speed", None)),
                 images={image_name: value for image_name, value in obs.items() if image_name.endswith("_image")},
                 palm_clearance_at=clearance,
                 finger_contact=finger_contact,
                 both_fingerpads_in_contact=both_fingerpads,
+                item_id=self._target_ids[index],
             ))
         self.observations = tuple(observations)
         self.observation = observations[0]
@@ -182,6 +214,8 @@ class PickPlaceSimulation:
         self.last_action = None
         self._active_can_indices = [None] * len(self.arms)
         obs = self.env.reset()
+        self._target_ids = (None,) * len(self.arms)
+        self._target_slots = self._target_ids if self._stream else (None,) * len(self.arms)
         self._setup_contact_geoms()
         self._previous_grasping = (False,) * len(self.arms)
         return self._sample(obs, {})
@@ -201,14 +235,10 @@ class PickPlaceSimulation:
             for geom, body in enumerate(model.geom_bodyid)
             if body in body_owners
         }
-        self._can_geom_to_index = {
+        self._can_geoms = {
             geom: index
             for index, name in enumerate(self.can_names)
             for geom in self.env.obj_geom_id[name]
-        }
-        self._can_geoms = {
-            geom: self.can_color_indices[index]
-            for geom, index in self._can_geom_to_index.items()
         }
         self._finger_geoms = {
             model.geom_name2id(name)
@@ -217,10 +247,16 @@ class PickPlaceSimulation:
             for name in robot.gripper["right"].important_geoms[group]
         }
         self._clearance_data = mujoco.MjData(model._model)
-        self._palm_geom_ids = []
-        for robot in self.env.robots:
+        self._palm_can_geoms = {}
+        for index, robot in enumerate(self.env.robots):
             palm_name = next((name for name in robot.gripper["right"].contact_geoms if name.endswith("hand_collision")), None)
-            self._palm_geom_ids.append(None if palm_name is None else model.geom_name2id(palm_name))
+            for slot, name in enumerate(self.can_names):
+                can_ids = self.env.obj_geom_id[name]
+                if palm_name is None or len(can_ids) == 0:
+                    if self._stream:
+                        raise ValueError(f"missing palm or can collision geometry for arm {index}, slot {slot}")
+                    continue
+                self._palm_can_geoms[index, slot] = np.array([model.geom_name2id(palm_name), *can_ids])
 
         self._fixture_geoms = set(getattr(self.env, "stored_can_geom_ids", ()))
         for geom, body in enumerate(model.geom_bodyid):
@@ -244,7 +280,7 @@ class PickPlaceSimulation:
         return min(mujoco.mj_geomDistance(model, probe, palm_id, can_id, 1.0, None) for can_id in can_ids)
 
     def _record_unexpected_contacts(self, grasping, collided):
-        """Accumulate arm indices with a non-grasp contact at this physics step."""
+        """Allow fingers and pads to contact their own target regardless of grasp phase."""
         data = self.env.sim.data
         for index in range(data.ncon):
             contact = data.contact[index]
@@ -263,7 +299,7 @@ class PickPlaceSimulation:
             elif second in self._fixture_geoms:
                 collided.add(arm)
             elif second in self._can_geoms:
-                if self._can_geoms[second] != arm or not grasping[arm] or first not in self._finger_geoms:
+                if self._can_geoms[second] != self._target_slots[arm] or first not in self._finger_geoms:
                     collided.add(arm)
 
     def step(self, command, *, grasping=None):
@@ -281,6 +317,8 @@ class PickPlaceSimulation:
                 action[arm.action_slice] = arm.to_action(arm_command, before.arm)
         self.last_action = action.copy()
 
+        if self._stream and grasping is None:
+            grasping = (False,) * len(self.arms)
         if grasping is None:
             self._previous_grasping = (False,) * len(self.arms)
             obs, reward, done, info = self.env.step(action)
@@ -314,11 +352,10 @@ class PickPlaceSimulation:
 
     def gripper_contacts(self, arm_index=0, can_index=None):
         """Return any gripper contact and simultaneous contact of both fingerpads."""
-        if can_index is None:
-            can_index = self._active_can_indices[arm_index]
-            if can_index is None:
-                can_index = self._arm_can_groups[arm_index][0]
-        name = self.can_names[can_index]
+        slot = self._target_slots[arm_index] if can_index is None else can_index
+        if slot is None:
+            return False, False
+        name = self.can_names[slot]
         can = next(obj for obj in self.env.objects if obj.name == name)
         gripper = self.env.robots[arm_index].gripper["right"]
         return self.env.check_contact(gripper, can), self.env._check_grasp(gripper, can)

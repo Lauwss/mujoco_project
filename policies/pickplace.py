@@ -6,7 +6,20 @@ from typing import Callable, Sequence
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from controllers.cartesian_pid import CartesianPID
 from controllers.panda import ArmCommand
+
+
+def select_target(arm_index, candidates, pickup_range):
+    """Pick the furthest downstream eligible can, breaking ties by plan ID."""
+    start, end = pickup_range
+    eligible = (
+        (-item["position"][0], item["item_id"])
+        for item in candidates
+        if item["arm"] == arm_index and item["on_belt"] and not item["locked"]
+        and start <= item["position"][0] <= end
+    )
+    return min(eligible, default=(None, None))[1]
 
 
 @dataclass(frozen=True)
@@ -174,7 +187,10 @@ class PickPlaceTuning:
     hover_tolerance: float = 0.02
     grasp_offset: float = -0.005
     approach_timeout: int = 100
+    # 世界坐标系下的 roll、pitch、yaw（弧度），None 表示不指定目标姿态。
     target_rpy: tuple[float, float, float] | None = None
+    # 横向偏差阈值（米）。基类设为 0 时不限制下降，直接追踪仅用它标记对齐状态。
+    lateral_gate: float = 0.0
     horizontal_lookahead_seconds: float = 0.20
     grasp_stop_seconds: float = 0.10
     grasp_object: GraspObjectGeometry = GraspObjectGeometry()
@@ -230,6 +246,18 @@ class PickPlacePolicy:
 
     def _tracking_target(self, can):
         return can + [0.0, 0.0, self.tuning.grasp_offset]
+
+    def _apply_lateral_gate(self, target, eef):
+        """Hold the descent height until the horizontal offset is inside the gate."""
+        gate = self.tuning.lateral_gate
+        if gate <= 0.0:
+            return np.asarray(target, dtype=float), False
+        target = np.asarray(target, dtype=float)
+        drift = float(np.linalg.norm(target[:2] - np.asarray(eef)[:2]))
+        if drift <= gate:
+            return target, False
+        hold_z = max(float(eef[2]), float(target[2]))
+        return np.array([target[0], target[1], hold_z]), True
 
     def _horizontal_tracking_offset(self, obs):
         """Estimate the can's world XY displacement over the lookahead time."""
@@ -326,7 +354,13 @@ class PickPlacePolicy:
             reason = self._advance_when_ready(self._track_state, reached, self.tuning.hover_timeout)
         elif state in (self._track_state, "GRASP"):
             grasp_check = self._check_grasp(obs)
-            target = self._tracking_target(can) if state == self._track_state else eef
+            if state == self._track_state:
+                # 横向闸门 / 斜向接近锥：基类 gate=0 原样返回，direct 路线在此改写高度。
+                target, gated = self._apply_lateral_gate(self._tracking_target(can), eef)
+                if gated:
+                    reason = "awaiting_alignment"
+            else:
+                target = eef
             if getattr(obs, "palm_clearance_at", None) is None:
                 self._grip_z_floor = grasp_check.minimum_grip_z
             else:
@@ -395,9 +429,68 @@ class PickPlacePolicy:
 
 
 class DirectTrackPolicy(PickPlacePolicy):
-    """Track the can's observed center until the grasp stage."""
+    """根据罐子速度预测拦截点，在 TRACK 阶段用 PID 追踪并随横向偏差减小而下降。"""
 
     _first_state = _track_state = "TRACK"
 
+    # 横向偏差每增加 1 mm，目标抬高 1.5 mm，最多抬高 90 mm。
+    cone_slope = 1.5
+    cone_height_max = 0.09
+    grasp_z_offset = 0.015  # 抓取点高于罐心 15 mm
+    feedforward_lead = 0.06  # 速度前馈时间（秒）
+    velocity_alpha = 0.4
+    pid_gains = {"kp": 40.0, "ki": 50.0, "kd": 0.12, "integral_gate": 0.05}
+
+    @classmethod
+    def default_tuning(cls):
+        return replace(
+            PickPlaceTuning(),
+            grasp_contact_steps=6,
+            # 本策略用 feedforward_lead 做拦截点前移，基类的 0.20 s 前瞻会二次超前。
+            horizontal_lookahead_seconds=0.0,
+        )
+
+    def __init__(self, drop_xy, tuning=None, *, control_dt=0.05, orientation_pid=None):
+        if tuning is None:
+            tuning = self.default_tuning()
+        super().__init__(drop_xy, tuning)
+        self.pid = CartesianPID(control_dt, **self.pid_gains, orientation_pid=orientation_pid)
+        self._can_prev = None
+        self._time_prev = None
+        self._can_velocity = np.zeros(2)
+
+    def _update_can_velocity(self, obs):
+        if obs.can_pos is None:
+            return
+        can = np.asarray(obs.can_pos, dtype=float)
+        if self._can_prev is not None:
+            dt = max(float(obs.time) - float(self._time_prev), 1e-6)
+            raw = (can[:2] - self._can_prev) / dt
+            self._can_velocity = (
+                1.0 - self.velocity_alpha
+            ) * self._can_velocity + self.velocity_alpha * raw
+        self._can_prev = can[:2].copy()
+        self._time_prev = float(obs.time)
+
     def _tracking_target(self, can):
-        return can
+        """拦截点：罐子当前位置 + 前馈超前量，高度落在罐肩。"""
+        can = np.asarray(can, dtype=float)
+        aim = can[:2] + self._can_velocity * self.feedforward_lead
+        return np.array([aim[0], aim[1], can[2] + self.grasp_z_offset])
+
+    def _apply_lateral_gate(self, target, eef):
+        """斜向接近锥：高度随横向偏差连续下降，不做高度冻结。"""
+        target = np.asarray(target, dtype=float)
+        drift = float(np.linalg.norm(target[:2] - np.asarray(eef, dtype=float)[:2]))
+        cone_z = float(target[2]) + min(self.cone_slope * drift, self.cone_height_max)
+        return np.array([target[0], target[1], cone_z]), drift > self.tuning.lateral_gate
+
+    def command(self, obs):
+        tracking = self.state == self._track_state and obs.can_visible
+        if tracking:
+            self._update_can_velocity(obs)
+        command = super().command(obs)
+        if not tracking:
+            self.pid.reset()
+            return command
+        return self._limit_grasp_descent(self.pid.pose_target(obs.arm, command))

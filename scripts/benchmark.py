@@ -1,12 +1,19 @@
-"""Evaluate sorting trials and benchmark the single-can factory task."""
+"""Shared sorting trial evaluation and continuous pipeline benchmarks."""
 
 from collections import Counter
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
+from datetime import datetime, timezone
+import json
+import math
+from pathlib import Path
 from statistics import fmean
+import subprocess
+from types import MappingProxyType
 
 import numpy as np
 
 from controllers.panda import ArmCommand
+from policies.pickplace import select_target
 from policies.posture_pickplace import can_tilt_degrees
 from simulation.factory import FactoryLinePickPlace, MultiArmFactoryPickPlace
 from simulation.factory_config import BENCHMARK_BELT_SPEEDS, FactoryConfig
@@ -80,7 +87,7 @@ def format_trial_result(result):
     return f"整轮{summary}。{arms}"
 
 
-def _arm_outcome_after_step(sim, index, policy, previous_state, grasp_confirmed, missed, done, can_index=None):
+def _arm_outcome_after_step(sim, index, policy, previous_state, grasp_confirmed, missed, done, *, item_id=None, can_index=None):
     if missed:
         return "conveyor_miss", grasp_confirmed
     if previous_state == "GRASP" and policy.state == "LIFT":
@@ -88,14 +95,162 @@ def _arm_outcome_after_step(sim, index, policy, previous_state, grasp_confirmed,
         if not grasp_confirmed:
             return "grasp_timeout", grasp_confirmed
     if grasp_confirmed and (sim.single_arm or previous_state == "RELEASE" or policy.state == "RELEASE"):
-        placed = sim.succeeded() if sim.single_arm else sim.env._arm_success(index, can_index=can_index)
-        if placed:
-            return "success", grasp_confirmed
+        if item_id is not None:
+            actual_bin = sim.env.landed_bin(item_id)
+            if actual_bin is not None:
+                return ("success" if actual_bin == index else "wrong_bin"), grasp_confirmed
+        else:
+            placed = sim.succeeded() if sim.single_arm else sim.env._arm_success(index, can_index=can_index)
+            if placed:
+                return "success", grasp_confirmed
     if policy.state == "DONE":
         return "placement_timeout", grasp_confirmed
     if done:
         return "episode_ended", grasp_confirmed
     return None, grasp_confirmed
+
+
+def evaluate_stream(env, policy_factory, *, config, max_steps=500, on_step=None, should_continue=None):
+    """Evaluate independently scheduled items, then drain outstanding work by ID."""
+    if config.speed_profile is None or len(env.robots) != 3 or max_steps < 1:
+        raise ValueError("stream evaluation requires a pipeline profile, three arms and positive max_steps")
+    sim = PickPlaceSimulation(env)
+    home = [obs.arm for obs in sim.reset()]
+    feed_steps = round((config.warmup + config.duration) * config.control_freq)
+    end_step = feed_steps + round(config.drain * config.control_freq)
+    targets = [None] * 3
+    policies = [None] * 3
+    started = [None] * 3
+    confirmed = [False] * 3
+    retracting = [False] * 3
+    pending = {}
+    arrived = set()
+    seen = set()
+    events, steps = [], []
+    now = 0.0
+
+    def finish(item_id, outcome):
+        release = pending.pop(item_id)
+        arm = release["arm"]
+        event = dict(event="finished", time=now, item_id=item_id, arm=arm, slot=release["slot"], outcome=outcome)
+        if outcome in ("success", "wrong_bin"):
+            event["actual_bin"] = env.landed_bin(item_id)
+        env.complete_item(arm, placed=outcome == "success", item_id=item_id, refeed=False)
+        events.append(event)
+        arrived.discard(item_id)
+        seen.discard(item_id)
+        # An unclaimed item can pass this station while the arm holds another one.
+        if targets[arm] == item_id:
+            targets[arm] = policies[arm] = started[arm] = None
+            confirmed[arm] = False
+            retracting[arm] = True
+
+    for step in range(end_step):
+        if should_continue is not None and not should_continue():
+            return dict(valid=False, events=events, steps=steps, error="stopped")
+        event_start = len(events)
+        candidates = sim.candidates()
+        for candidate in candidates:
+            start, end = env.pickup_ranges[candidate["arm"]]
+            if candidate["on_belt"] and start <= candidate["position"][0] <= end:
+                seen.add(candidate["item_id"])
+        for arm, obs in enumerate(sim.observations):
+            if retracting[arm] and obs.arm.eef_pos[2] >= env.standby_height - 0.02:
+                retracting[arm] = False
+            if targets[arm] is not None or retracting[arm]:
+                continue
+            item = select_target(arm, candidates, env.pickup_ranges[arm])
+            if item is None:
+                continue
+            rng = np.random.default_rng([config.seed, item, 3])
+            drop_xy = env.sample_drop_xy(arm, rng=rng)
+            if drop_xy is None:
+                finish(item, "bin_no_space")
+                continue
+            targets[arm] = item
+            started[arm] = step
+            policies[arm] = policy_factory(drop_xy)
+            events.append(dict(event="locked", time=now, item_id=item, arm=arm, slot=pending[item]["slot"]))
+
+        before = sim.bind_targets(targets)
+        previous = [policy.state if policy is not None else None for policy in policies]
+        commands = []
+        for arm, obs in enumerate(before):
+            policy = policies[arm]
+            if policy is not None:
+                command = policy.command(obs)
+                if not policy.approach_timed_out:
+                    if command.target_rpy is None and previous[arm] in ("HOVER", "DESCEND", "TRACK", "GRASP"):
+                        command = replace(command, target_rpy=home[arm].eef_rpy)
+                    commands.append(command)
+                    continue
+            if retracting[arm] or policy is not None:
+                commands.append(ArmCommand([*obs.arm.eef_pos[:2], env.standby_height], gripper=-1.0))
+            else:
+                commands.append(ArmCommand(home[arm].eef_pos, gripper=-1.0, target_rpy=home[arm].eef_rpy))
+
+        try:
+            _, _, done, info = sim.step(commands)
+        except Exception as exc:
+            return dict(valid=False, events=events, steps=steps, error=f"{type(exc).__name__}: {exc}")
+        now = (step + 1) / config.control_freq
+        steps.append(dict(time=now, busy=[item is not None for item in targets],
+                          target_speed=info["target_speed"], belt_speed=info["belt_speed"]))
+        events.extend(info["item_events"])
+        if done:
+            return dict(valid=False, events=events, steps=steps, error="episode_ended")
+
+        passed, exited = set(), set()
+        for event in info["item_events"]:
+            item = event["item_id"]
+            if event["event"] == "released":
+                pending[item] = event
+            elif item in pending:
+                if event["event"] == "arrival":
+                    arrived.add(item)
+                elif event["event"] == "passed":
+                    passed.add(item)
+                elif event["event"] == "exit":
+                    exited.add(item)
+
+        # Decide all arms before retiring any body: retirement can refresh MuJoCo contacts.
+        outcomes = {}
+        for arm, item in enumerate(targets):
+            if arm in info["unexpected_collision_indices"]:
+                if item is None:
+                    events.append(dict(event="idle_collision", time=now, arm=arm, item_id=None, slot=None))
+                else:
+                    outcomes[item] = "unexpected_collision"
+            elif item is not None:
+                policy = policies[arm]
+                outcome, confirmed[arm] = _arm_outcome_after_step(
+                    sim, arm, policy, previous[arm], confirmed[arm], item in exited, done, item_id=item,
+                )
+                if outcome is not None:
+                    outcomes[item] = outcome
+                elif policy.approach_timed_out:
+                    outcomes[item] = "approach_timeout"
+                elif step + 1 - started[arm] >= max_steps:
+                    outcomes[item] = "episode_timeout"
+        for item, release in pending.items():
+            if item in targets:
+                continue
+            if item in exited:
+                outcomes[item] = "conveyor_miss"
+            elif item in passed:
+                outcomes[item] = "missed_busy" if item in seen else "missed_no_frame"
+            elif item not in arrived and now - release["time"] >= config.transport_timeout - 1e-9:
+                outcomes[item] = "transport_timeout"
+        for item, outcome in outcomes.items():
+            finish(item, outcome)
+        if step + 1 == end_step:
+            for item in tuple(pending):
+                finish(item, "drain_timeout")
+        if on_step is not None:
+            on_step(steps[-1], events[event_start:])
+        if step + 1 >= feed_steps and not pending:
+            break
+    return dict(valid=True, events=events, steps=steps)
 
 
 def evaluate_trial(env, policy_factory, *, max_steps=500, on_step=None, cycles=1, should_continue=None):
@@ -309,7 +464,189 @@ def evaluate_trial(env, policy_factory, *, max_steps=500, on_step=None, cycles=1
     return TrialResult(outcome, elapsed, tuple(results))
 
 
-def run_benchmark(policy_factory, episodes):
+def build_plan(config, seed):
+    """Create an immutable, policy-independent timeline of requests and speed changes."""
+    if config.speed_profile is None or type(seed) is not int or not 0 <= seed < 2**32:
+        raise ValueError("a pipeline profile and unsigned 32-bit seed are required")
+    speeds = np.random.default_rng([seed, 0])
+    colours = np.random.default_rng([seed, 1])
+    segments = []
+    if config.speed_profile == "V7":
+        start = 0.0
+        while start < config.warmup + config.duration + config.drain:
+            segments.append((start, speeds.uniform(0.2, 0.6)))
+            start += speeds.uniform(1.0, 4.0)
+
+    requests = []
+    for warmup, offset, length in ((True, 0.0, config.warmup), (False, config.warmup, config.duration)):
+        slope = 0.0 if warmup or config.load_end is None else (config.load_end - config.load) / length
+        for k in range(1, config.planned_count(length, warmup=warmup) + 1):
+            # Invert the integrated linear rate without subtracting near-equal roots.
+            area = 60 * k / config.max_rate
+            root = math.sqrt(max(0.0, config.load**2 + 2 * slope * area))
+            elapsed = min(length, 2 * area / (config.load + root))
+            time = offset + elapsed
+            if len(requests) % 3 == 0:
+                order = colours.permutation(3)
+            requests.append(MappingProxyType({
+                "item_id": len(requests) + 1, "arm": int(order[len(requests) % 3]),
+                "time": time, "step": math.ceil(time * config.control_freq - 1e-9),
+            }))
+    return MappingProxyType({"seed": seed, "segments": tuple(segments), "requests": tuple(requests)})
+
+
+def summarize_stream(records, config):
+    """Score release cohorts separately from completions in the simulation window."""
+    errors = [] if records["valid"] else [records.get("error", "simulation interrupted")]
+    start = config.warmup
+    stop = round(start + config.duration, 10)
+    attempts, releases, finishes = {}, {}, {}
+    arrivals = []
+    for event in records["events"]:
+        kind = event["event"]
+        if kind == "arrival":
+            arrivals.append(event)
+        if kind not in ("released", "blocked", "pool_full", "finished"):
+            continue
+        item = event["item_id"]
+        table = finishes if kind == "finished" else attempts
+        if item in table:
+            errors.append(f"duplicate {kind} for item {item}")
+        table[item] = event
+        if kind == "released":
+            releases[item] = event
+    if releases.keys() != finishes.keys():
+        errors.append("released and finished item IDs differ")
+    for item in releases.keys() & finishes.keys():
+        release, finish = releases[item], finishes[item]
+        if release["arm"] != finish["arm"] or release["slot"] != finish["slot"] or finish["time"] < release["time"]:
+            errors.append(f"invalid terminal event for item {item}")
+
+    counts = Counter(e["event"] for e in attempts.values() if start < e["time"] <= stop)
+    planned = config.planned_count(config.duration)
+    expected_total = planned + config.planned_count(start, warmup=True)
+    if sum(counts.values()) != planned or attempts.keys() != set(range(1, expected_total + 1)):
+        errors.append("feed attempts do not match the plan")
+    cohort = [i for i, e in releases.items() if start < e["time"] <= stop and i in finishes]
+    outcomes = Counter(finishes[i]["outcome"] for i in cohort)
+    if len(cohort) != counts["released"]:
+        errors.append("incomplete release cohort")
+    # Project the cylinder's local Z onto world Z using the recorded WXYZ pose.
+    # Keep overturned items in the denominator even when no attempt was made.
+    arrival_poses = {e["item_id"]: e["qpos"] for e in arrivals if "qpos" in e}
+    by_pose = {}
+    for item in cohort:
+        pose = arrival_poses.get(item)
+        category = "no_arrival"
+        if pose is not None:
+            vertical = 1 - 2 * (pose[4] ** 2 + pose[5] ** 2)
+            if abs(vertical) < math.sqrt(0.5):
+                category = "sideways"
+            else:
+                category = "upright" if vertical > 0 else "inverted"
+        by_pose.setdefault(category, Counter())[finishes[item]["outcome"]] += 1
+    latency = [finishes[i]["time"] - releases[i]["time"] for i in cohort if finishes[i]["outcome"] == "success"]
+    completed = sum(e["outcome"] == "success" and start < e["time"] <= stop for e in finishes.values())
+    steps = [s for s in records["steps"] if start < s["time"] <= stop]
+    if len(steps) != round(config.duration * config.control_freq):
+        errors.append("incomplete measurement window")
+
+    # Ten equal time bins for ramp diagnostics. Attribute missed arrivals to their
+    # station arrival times, including those whose outcomes occur during drain.
+    bins = []
+    for index in range(10):
+        left = round(start + index * config.duration / 10, 10)
+        right = round(start + (index + 1) * config.duration / 10, 10)
+        samples = [s for s in steps if left < s["time"] <= right]
+        if not samples:
+            continue
+        stations = []
+        for arm in range(3):
+            ids = [e["item_id"] for e in arrivals if e["arm"] == arm and left < e["time"] <= right]
+            missed = sum(finishes.get(i, {}).get("outcome") in ("missed_busy", "missed_no_frame") for i in ids)
+            stations.append({
+                "arm": arm, "arrivals": len(ids), "missed": missed,
+                "miss_rate": missed / len(ids) if ids else None,
+                "busy_fraction": fmean(s["busy"][arm] for s in samples),
+            })
+        bins.append({"start": left, "end": right, "stations": stations})
+    return {
+        "config": asdict(config), "valid": not errors, "errors": errors,
+        "planned": planned, "released": counts["released"], "blocked": counts["blocked"],
+        "pool_full": counts["pool_full"], "feed_per_min": 60 * counts["released"] / config.duration,
+        "outcomes": dict(outcomes), "sort_rate": outcomes["success"] / len(cohort) if cohort else None,
+        "by_arrival_pose": by_pose,
+        "blocked_rate": counts["blocked"] / planned if planned else None,
+        "pool_full_rate": counts["pool_full"] / planned if planned else None,
+        "completed": completed, "throughput_per_min": 60 * completed / config.duration,
+        "latency_median_s": float(np.median(latency)) if latency else None,
+        "latency_p95_s": float(np.percentile(latency, 95)) if latency else None,
+        "by_arm": [dict(Counter(finishes[i]["outcome"] for i in cohort if releases[i]["arm"] == arm))
+                   for arm in range(3)],
+        "mean_belt_speed": fmean(s["belt_speed"] for s in steps) if steps else None,
+        "mean_target_speed": fmean(s["target_speed"] for s in steps) if steps else None,
+        "arrival_bins": bins,
+    }
+
+
+def write_stream_results(path, plan, records, summary):
+    """Create a unique local run directory. Never overwrite a previous run."""
+    root = (Path(__file__).resolve().parents[1] / "results").resolve()
+    destination = Path(path).resolve()
+    if root not in destination.parents:
+        raise ValueError("benchmark artifacts must stay under results/")
+    destination.mkdir(parents=True, exist_ok=False)
+    serial_plan = dict(plan, requests=[dict(request) for request in plan["requests"]])
+    for name, data in (("plan", serial_plan), ("records", records), ("summary", summary)):
+        with (destination / f"{name}.json").open("x", encoding="utf-8") as output:
+            json.dump(data, output, ensure_ascii=False, allow_nan=False, indent=2 if name == "summary" else None)
+    return destination
+
+
+def run_benchmark(policy_factory, episodes, *, config=None):
+    if config is not None and config.speed_profile is not None:
+        if episodes < 1 or config.seed + episodes > 2**32:
+            raise ValueError("invalid seed range")
+        root = Path(__file__).resolve().parents[1]
+        try:
+            revision = subprocess.run(
+                ["git", "describe", "--always", "--dirty", "--abbrev=40"],
+                cwd=root, capture_output=True, text=True, check=False,
+            ).stdout.strip()
+        except FileNotFoundError:
+            revision = "unknown"
+        for seed in range(config.seed, config.seed + episodes):
+            trial = replace(config, seed=seed)
+            plan = build_plan(trial, seed)
+            policy_name = policy_factory.__name__
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+            path = root / "results" / f"pipeline-{trial.speed_profile}-{policy_name}-{seed}-{stamp}"
+            print(f"{trial.speed_profile} {trial.disturbance}  seed={seed}  "
+                  f"计划 {len(plan['requests'])} 件（含预热）", flush=True)
+            np.random.seed(seed)
+            env = MultiArmFactoryPickPlace(
+                config=trial, plan=plan, has_renderer=False, has_offscreen_renderer=False,
+                use_camera_obs=False, ignore_done=True, hard_reset=False,
+            )
+            try:
+                env.rng = np.random.default_rng(seed)
+                records = evaluate_stream(env, policy_factory, config=trial)
+            finally:
+                env.close()
+            summary = summarize_stream(records, trial)
+            summary.update(policy=policy_name, revision=revision or "unknown", protocol="pipeline-v1")
+            destination = write_stream_results(path, plan, records, summary)
+            print(f"结果已保存 {destination}")
+            if not summary["valid"]:
+                raise RuntimeError(f"本轮无效：{summary['errors']}")
+            rate = summary["sort_rate"]
+            label = "N/A" if rate is None else f"{rate:.1%}"
+            print(f"计量期计划 {summary['planned']} 件，实放 {summary['released']} 件，"
+                  f"入口阻塞 {summary['blocked']}，池满 {summary['pool_full']}，"
+                  f"正确率 {label}，吞吐量 {summary['throughput_per_min']:.2f} 件/min")
+            print("逐件结果", summary["outcomes"])
+        return
+
     for speed in BENCHMARK_BELT_SPEEDS:
         env = FactoryLinePickPlace(
             config=FactoryConfig(belt_speed=speed),

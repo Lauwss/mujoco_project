@@ -129,7 +129,105 @@ def measure_speed(speed, steps=900):
     return ride, zs_arr.min(), zs_arr.max(), misses, feds
 
 
-def verify():
+def verify(*, pipeline=False):
+    if pipeline:
+        from scripts.benchmark import build_plan
+        from simulation.factory import MultiArmFactoryPickPlace
+
+        config = FactoryConfig(speed_profile="V3", duration=6, drain=1, load=1, pool_size=2)
+        for load, end, seconds, expected in ((0, None, 60, 0), (0.675, None, 60, 81), (0.1, 1, 180, 198)):
+            test = replace(config, load=load, load_end=end, duration=seconds)
+            requests = build_plan(test, test.seed)["requests"]
+            np.testing.assert_equal(len(requests), expected)
+            if requests:
+                np.testing.assert_equal(requests[-1]["step"], seconds * test.control_freq)
+        print("计划件数与末帧检查通过 (0, 81, 198)")
+
+        env = MultiArmFactoryPickPlace(
+            config=config, plan=build_plan(config, config.seed), has_renderer=False,
+            has_offscreen_renderer=False, use_camera_obs=False, hard_reset=False,
+        )
+        try:
+            belt = env.conveyor
+            dt = env.model_timestep
+            sim = env.sim
+            for i, speed in enumerate((0.1, 0.2, 0.4, 0.8), 1):
+                # Isolate surface traction from the impact at the bottom of the chute.
+                belt.config = replace(config, speed_profile=f"V{i}")
+                env.reset()
+                state = belt._cans[0]
+                pose, velocity = belt._sample_release(config.seed, 1, "D0")
+                pose[:3] = (-2.5, 0, belt._can_line_z + 0.001)
+                velocity[0] = 0.9 * speed
+                np.testing.assert_equal(belt._release_can(state, (pose, velocity)), True)
+                state.update(hidden_steps=0, item_id=1)
+                for _ in range(round(0.25 / dt)):
+                    belt.before_substep(dt)
+                    sim.step()
+                # A rocking cylinder has oscillatory instantaneous velocity.
+                # Check net transport over the steady half-second.
+                x0 = sim.data.qpos[state["qpos"].start]
+                n = round(0.5 / dt)
+                for _ in range(n):
+                    belt.before_substep(dt)
+                    sim.step()
+                actual = (sim.data.qpos[state["qpos"].start] - x0) / (n * dt)
+                np.testing.assert_allclose(actual, speed, atol=0.001, rtol=0.02)
+                np.testing.assert_equal(state["entered_belt"], True)
+                print(f"V{i} 目标 {speed:.2f} m/s，带上罐体 {actual:.4f} m/s")
+            belt.config = replace(config, speed_profile="V5")
+            np.testing.assert_allclose([belt._target_speed(t) for t in (3 - dt, 3, 6)], [0.2, 0.6, 0.2])
+            belt.config = replace(config, speed_profile="V6")
+            np.testing.assert_allclose([belt._target_speed(t) for t in (1.5, 4.5, 6)], [0.6, 0.2, 0.4])
+            belt.config = replace(config, speed_profile="V7")
+            belt.plan = build_plan(belt.config, config.seed)
+            np.testing.assert_equal(belt.plan["segments"], build_plan(belt.config, config.seed)["segments"])
+            env.reset()
+            for start, target in belt.plan["segments"]:
+                sim.data.time = belt._time_origin + start + dt
+                previous = belt.belt_speed
+                belt.before_substep(dt)
+                np.testing.assert_allclose(belt.target_speed, target)
+                np.testing.assert_allclose(belt.belt_speed, np.clip(target, previous - dt * config.a_max,
+                                                                   previous + dt * config.a_max))
+            print("V5 阶跃、V6 周期、V7 随机序列和限加速度检查通过")
+
+            # Exercise real release, obstruction, contact and free-flight transitions.
+            belt.config = config
+            belt.plan = build_plan(config, config.seed)
+            for level in ("D0", "D3"):
+                env.reset()
+                state = belt._cans[0]
+                pose, velocity = belt._sample_release(config.seed, 1, level)
+                if level == "D3":
+                    pose[1] = 0.1
+                np.testing.assert_equal(belt._release_can(state, (pose, velocity)), True)
+                state.update(hidden_steps=0, item_id=1)
+                np.testing.assert_equal(belt._release_can(belt._cans[1], (pose, velocity)), False)
+                for _ in range(round(3 / dt)):
+                    belt.before_substep(dt)
+                    sim.step()
+                    if state["entered_belt"]:
+                        break
+                np.testing.assert_equal(state["entered_belt"], True)
+                # A lifted can with a horizontal axis must retain its pose and momentum.
+                free_pose = sim.data.qpos[state["qpos"]]
+                free_pose[:] = [-2, 0, 1.1, 2**-0.5, 0, 2**-0.5, 0]
+                free_vel = sim.data.qvel[state["qvel"]]
+                free_vel[:] = [0, 0.1, 0, 0, 0, 0]
+                sim.forward()
+                np.testing.assert_equal(belt._on_belt(state), False)
+                belt.before_substep(dt)
+                np.testing.assert_allclose(free_vel[:3], [0, 0.1, 0])
+                np.testing.assert_allclose(free_pose[3:], [2**-0.5, 0, 2**-0.5, 0])
+                print(f"{level} 释放、入口阻塞、首次上带及离带检查通过")
+        except AssertionError as exc:
+            print(f"三臂验收失败：{exc}")
+            return 1
+        finally:
+            env.close()
+        return 0
+
     print("=" * 66)
     print("工厂流水线环境验收 (罐头无干扰自由流过)")
     print("-" * 66)

@@ -6,6 +6,7 @@ import math
 import numpy as np
 from robosuite.environments.manipulation.pick_place import PickPlace, PickPlaceCan
 from robosuite.models.objects import CanObject
+from robosuite.utils.placement_samplers import SequentialCompositeSampler
 
 from envs.factory_scene import (
     STATION_TABLE_XS,
@@ -69,7 +70,7 @@ class FactoryLinePickPlace(PickPlaceCan):
 
     def _post_action(self, action):
         events = self.conveyor.after_control_step()
-        if "conveyor_miss" in events or "conveyor_fed" in events:
+        if "conveyor_miss" in events or "conveyor_fed" in events or events.get("slot_changed"):
             # robosuite sampled before the conveyor relocated the can.
             self._obs_cache.clear()
             self._update_observables(force=True)
@@ -92,7 +93,7 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
 
     def __init__(
         self, belt_speed=None, feed_delay_steps=None, *, config=None, scene="pipeline",
-        posture_mode="upright", cans_per_color=1, **kwargs,
+        posture_mode="upright", cans_per_color=1, plan=None, **kwargs,
     ):
         if scene != "pipeline":
             raise ValueError("multi-arm factory requires the pipeline scene")
@@ -101,15 +102,6 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
         cans_per_color = int(cans_per_color)
         arm_count = len(STATION_MATERIALS)
         self.cans_per_color = cans_per_color
-        self.can_names = ("Can",) + tuple(
-            f"Can{index}" for index in range(1, arm_count * cans_per_color)
-        )
-        self.can_color_indices = tuple(index % arm_count for index in range(len(self.can_names)))
-        self.arm_count = arm_count
-        self.arm_first_cans = tuple(
-            next(index for index, color in enumerate(self.can_color_indices) if color == arm)
-            for arm in range(arm_count)
-        )
         config = config or FactoryConfig()
         overrides = {}
         if belt_speed is not None:
@@ -127,6 +119,29 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
         self.posture_mode = posture_mode
         self.arena_xml_path = STATION_XML_PATH
         self.arm_base_positions = tuple(station_arm_positions())
+        self.streaming = self.config.speed_profile is not None
+        arm_count = len(self.arm_base_positions)
+        self.arm_count = arm_count
+        if self.streaming:
+            if belt_speed is not None or feed_delay_steps is not None:
+                raise ValueError("streaming speed and load are defined by the plan")
+            if posture_mode != "upright":
+                raise ValueError("streaming pipeline supports upright posture only")
+            if cans_per_color != 1:
+                raise ValueError("streaming pipeline uses config.pool_size instead of cans_per_color")
+            self.can_names = tuple(f"StreamCan{i}" for i in range(arm_count * self.config.pool_size))
+            # The belt joint is driven after _pre_action and needs a full contact solve.
+            kwargs["lite_physics"] = False
+        else:
+            self.can_names = ("Can",) + tuple(
+                f"Can{index}" for index in range(1, arm_count * cans_per_color)
+            )
+        self.can_color_indices = tuple(index % arm_count for index in range(len(self.can_names)))
+        self.arm_first_cans = tuple(
+            next(index for index, color in enumerate(self.can_color_indices) if color == arm)
+            for arm in range(arm_count)
+        )
+        self.slot_arms = self.can_color_indices
         # Centerline grasp targets verified at these offsets from each arm.
         self.pickup_ranges = tuple((x - 0.15, x - 0.05) for x, _, _ in self.arm_base_positions)
 
@@ -135,7 +150,7 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
             robots = [robots] * arm_count
         robots = list(robots)
         if len(robots) != arm_count:
-            raise ValueError("multi-arm factory requires one robot per colour")
+            raise ValueError("multi-arm factory requires one robot per station")
         control_freq = kwargs.pop("control_freq", self.config.control_freq)
         delay_steps = math.ceil(self.config.feed_delay_seconds * control_freq - 1e-10)
         self.conveyor = Conveyor(
@@ -144,12 +159,14 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
             can_names=self.can_names,
             inlet_site="pipeline_feed",
             posture_mode=posture_mode,
-            can_colors=self.can_color_indices if cans_per_color > 1 else None,
-            recycle_missed=cans_per_color > 1,
+            can_colors=self.can_color_indices if (not self.streaming and cans_per_color > 1) else None,
+            recycle_missed=(not self.streaming and cans_per_color > 1),
+            config=self.config,
+            plan=plan,
         )
         kwargs.setdefault("ignore_done", True)
         # PickPlaceCan forces one active Can out of robosuite's four standard
-        # objects. Call PickPlace directly for three explicitly named cans.
+        # objects. Call PickPlace directly for the explicitly named cans.
         PickPlace.__init__(
             self,
             robots=robots,
@@ -166,7 +183,7 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
             for arm in range(self.arm_count) for slot in range(self.bin_capacity)
         ]
         for index, can in enumerate(self.objects):
-            material = STATION_MATERIALS[self.can_color_indices[index]]
+            material = STATION_MATERIALS[self.slot_arms[index]]
             for geom in can.get_obj().iter("geom"):
                 if geom.get("name") in can.visual_geoms:
                     geom.set("material", material)
@@ -176,6 +193,12 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
                 for geom in obj.get_obj().iter("geom"):
                     if geom.get("name") in obj.visual_geoms:
                         geom.set("material", material)
+
+    def _get_placement_initializer(self):
+        if not self.streaming:
+            return super()._get_placement_initializer()
+        # Conveyor.reset parks each slot separately. The parent bin sampler cannot fit the pool.
+        self.placement_initializer = SequentialCompositeSampler(name="StreamSlots")
 
     def _setup_references(self):
         super()._setup_references()
@@ -212,31 +235,44 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
         self._bin_counts[index] = 0
         self.sim.forward()
 
-    def sample_drop_xy(self, index):
-        """Choose a reachable, unoccupied drop point in world metres for one work item."""
+    # Leave room for lateral tracking error when the gripper releases the can.
+    drop_wall_margin = 0.018
+
+    def sample_drop_xy(self, index, *, rng=None):
+        """Prefer open space and stop once a candidate has 30 mm of clearance."""
         capacity = self.mixed_bin_capacity if self.posture_mode == "mixed" else self.bin_capacity
         if self._bin_counts[index] == capacity:
             self._clear_bin(index)
         if self.posture_mode == "mixed":
-            return self._sample_mixed_drop_xy(index)
+            return self._sample_mixed_drop_xy(index, rng=rng)
 
         radius = self.objects[self.arm_first_cans[index]].horizontal_radius
         lower, upper = self._target_bin_xy_bounds[index]
-        lower, upper = lower + radius + 0.006, upper - radius - 0.006
+        lower, upper = lower + radius + self.drop_wall_margin, upper - radius - self.drop_wall_margin
         center = self.target_bin_placements[index, :2]
-        # Four slots leave a gap between cans and keep the wrist near the reachable bin center.
-        slots = center + np.array([[-0.034, -0.058], [0.034, -0.058], [-0.034, 0.058], [0.034, 0.058]])
+        # Include staggered slots between the grid points.
+        gx = np.linspace(lower[0], upper[0], 5)
+        gy = np.linspace(lower[1], upper[1], 7)
+        grid = np.array([[x, y] for x in gx for y in gy], dtype=float)
+        slots = center + np.array([[0.0, -0.050], [0.0, 0.050], [-0.012, -0.078], [0.012, 0.078]])
+        candidates = np.vstack([slots, grid])
         first = index * self.bin_capacity
         stored = self.stored_cans[first:first + self._bin_counts[index]]
         occupied = np.asarray([self.sim.data.body_xpos[self.sim.model.body_name2id(can.root_body), :2] for can in stored])
-        for candidates in (slots[np.random.permutation(len(slots))], np.random.uniform(lower, upper, size=(32, 2))):
-            for point in candidates:
-                xy = np.clip(point + np.random.uniform([-0.003, -0.008], [0.003, 0.008]), lower, upper)
-                if not len(occupied) or np.all(np.linalg.norm(occupied - xy, axis=1) >= 2 * radius + 0.008):
-                    return xy
-        return None
+        best_xy, best_clear = None, -1.0
+        rng = np.random if rng is None else rng
+        for point in rng.permutation(candidates):
+            xy = np.clip(point + rng.uniform([-0.002, -0.004], [0.002, 0.004]), lower, upper)
+            if not stored:
+                return xy
+            clear = float(np.min(np.linalg.norm(occupied - xy, axis=1)))
+            if clear >= 2 * radius + 0.030:
+                return xy
+            if clear > best_clear:
+                best_xy, best_clear = xy, clear
+        return best_xy if best_clear >= 2 * radius else None
 
-    def _sample_mixed_drop_xy(self, index):
+    def _sample_mixed_drop_xy(self, index, *, rng=None):
         lower, upper = self._target_bin_xy_bounds[index]
         margin = 0.006
         # Lying cans keep their grasp orientation, so reserve a circle that
@@ -251,11 +287,12 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
         occupied = np.asarray([
             self.sim.data.body_xpos[self.sim.model.body_name2id(can.root_body), :2] for can in stored
         ])
+        rng = np.random if rng is None else rng
         gap = 0.008
         for attempt in range(2):
-            for candidates in (slots[np.random.permutation(len(slots))], np.random.uniform(low, high, size=(32, 2))):
+            for candidates in (slots[rng.permutation(len(slots))], rng.uniform(low, high, size=(32, 2))):
                 for point in candidates:
-                    xy = np.clip(point + np.random.uniform([-0.002, -0.002], [0.002, 0.002]), low, high)
+                    xy = np.clip(point + rng.uniform([-0.002, -0.002], [0.002, 0.002]), low, high)
                     if not len(occupied) or np.all(np.linalg.norm(occupied - xy, axis=1) >= 2 * footprint_radius + gap):
                         return xy
             if attempt == 0 and self._bin_counts[index] > 0:
@@ -265,19 +302,43 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
                 break
         return None
 
-    def complete_item(self, index, *, placed, refeed, can_index=None):
+    def complete_item(self, index, *, placed, refeed=False, item_id=None, can_index=None):
         """Transfer a landed can to storage and retire the active conveyor item."""
-        if can_index is None:
-            can_index = index
+        slot = index
+        if self.streaming:
+            slot = self.conveyor.item_slots.get(item_id)
+            if slot is None or self.slot_arms[slot] != index or refeed:
+                raise ValueError("invalid, stale or mismatched stream item")
+        elif can_index is not None:
+            slot = can_index
         if placed:
             archive = self.stored_cans[index * self.bin_capacity + self._bin_counts[index]]
-            source, target = self.objects[can_index].joints[0], archive.joints[0]
+            source, target = self.objects[slot].joints[0], archive.joints[0]
             self.sim.data.set_joint_qpos(target, self.sim.data.get_joint_qpos(source).copy())
             self.sim.data.set_joint_qvel(target, self.sim.data.get_joint_qvel(source).copy())
             self._bin_counts[index] += 1
-        self.conveyor.retire_can(can_index, refeed=refeed)
+        self.conveyor.retire_can(slot, refeed=refeed, item_id=item_id)
 
-    def _arm_success(self, index, can_index=None):
+    def landed_bin(self, item_id):
+        """Return the actual bin occupied by a released item, independent of grasp history."""
+        slot = self.conveyor.item_slots.get(item_id)
+        if slot is None:
+            return None
+        can = self.objects[slot]
+        position = self.sim.data.body_xpos[self.obj_body_id[can.name]]
+        if not self.success_z_limits[0] <= position[2] <= self.success_z_limits[1]:
+            return None
+        for index, (lower, upper) in enumerate(self._target_bin_xy_bounds):
+            if (np.all((lower < position[:2]) & (position[:2] < upper))
+                    and self.check_contact(can, f"sortbox_{index}_1_bottom")
+                    and not any(self.check_contact(robot.gripper["right"], can) for robot in self.robots)):
+                return index
+        return None
+
+    def _arm_success(self, index, *, item_id=None, can_index=None):
+        if self.streaming:
+            slot = self.conveyor.item_slots.get(item_id)
+            return slot is not None and self.slot_arms[slot] == index and self.landed_bin(item_id) == index
         if can_index is None:
             can_index = index
         name = self.can_names[can_index]
@@ -296,6 +357,15 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
         )
 
     def _check_success(self):
+        if self.streaming:
+            self.objects_in_bins.fill(0)
+            successes = [False] * self.arm_count
+            for item_id, slot, arm in self.conveyor.active_items():
+                if self.landed_bin(item_id) == arm:
+                    self.objects_in_bins[slot] = 1
+                    successes[arm] = True
+            self.arm_successes = tuple(successes)
+            return all(successes)
         successes = [self._arm_success(index) for index in range(self.arm_count)]
         self.objects_in_bins[:] = 0
         self.objects_in_bins[:len(successes)] = [int(value) for value in successes]

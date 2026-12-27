@@ -9,7 +9,7 @@ from scipy.spatial.transform import Rotation
 
 
 class CartesianPID:
-    """PID tracking with the default gains and limits from PR #3."""
+    """Track Cartesian targets with per-instance gains and an integral gate."""
 
     kp = 25.0
     ki = 8.0
@@ -20,11 +20,21 @@ class CartesianPID:
     derivative_tau = 0.05
     max_speed = 1.0
 
-    def __init__(self, control_dt, *, orientation_pid=None):
+    def __init__(self, control_dt, *, kp=None, ki=None, kd=None, integral_gate=None, orientation_pid=None):
         if not math.isfinite(control_dt) or control_dt <= 0:
             raise ValueError("control_dt must be finite and positive")
         self.control_dt = control_dt
         self._orientation_pid = orientation_pid
+        overrides = {"kp": kp, "ki": ki, "kd": kd, "integral_gate": integral_gate}
+        for name, value in overrides.items():
+            if value is None:
+                continue
+            floor_ok = value > 0.0 if name == "kp" else value >= 0.0
+            if not math.isfinite(value) or not floor_ok:
+                raise ValueError(
+                    f"{name} must be finite and {'positive' if name == 'kp' else 'non-negative'}"
+                )
+            setattr(self, name, float(value))
         self._integral = np.zeros(3)
         self._filtered_derivative = np.zeros(3)
         self._previous_error = None
