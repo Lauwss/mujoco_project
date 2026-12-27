@@ -25,7 +25,6 @@ def main():
     )
     demo.add_argument("--episodes", type=positive_int, default=1)
     demo.add_argument("--cycles", type=positive_int, help="pipeline 每工位处理件数，默认无窗 3 件、有窗持续运行")
-    demo.add_argument("--cans-per-color", type=positive_int, default=1, help="每个颜色同时在途的罐头数量，仅 pipeline 演示使用")
     demo.add_argument("--belt-speed", type=float, default=None, help="工厂传送带速度，单位 m/s")
     demo.add_argument("--no-viewer", action="store_true", help="无窗口运行")
     demo.add_argument("--record", action="store_true", help="录制最后一回合")
@@ -66,13 +65,10 @@ def main():
 
     if args.command in ("benchmark", "demo"):
         config = None
-        cans_per_color = getattr(args, "cans_per_color", 1)
         options = {k: v for k, v in vars(args).items()
                    if k not in {"command", "scene", "policy", "episodes", "cycles", "belt_speed",
-                                "no_viewer", "record", "seed", "cans_per_color"} and v is not None}
-        legacy = args.command == "demo" and (
-            args.cycles is not None or args.belt_speed is not None or cans_per_color != 1
-        )
+                                "no_viewer", "record", "seed"} and v is not None}
+        legacy = args.command == "demo" and (args.cycles is not None or args.belt_speed is not None)
         if args.scene not in ("pipeline", "pipeline-mixed") and (
             options or (args.command == "benchmark" and args.seed is not None)
         ):
@@ -103,8 +99,6 @@ def main():
             parser.error("--belt-speed 适用于带传送带的场景")
         if args.command == "demo" and args.cycles is not None and args.scene not in ("pipeline", "pipeline-mixed"):
             parser.error("--cycles 仅适用于 pipeline")
-        if args.command == "demo" and args.cans_per_color != 1 and args.scene not in ("pipeline", "pipeline-mixed"):
-            parser.error("--cans-per-color 仅适用于 pipeline")
         if args.command == "demo" and args.seed is not None and not 0 <= args.seed < 2**32:
             parser.error("--seed 必须在 0 到 4294967295 之间")
         if args.command == "trace" and not 0 <= args.seed < 2**32:
@@ -122,10 +116,6 @@ def main():
             "mixed-posture": MixedPosturePolicy,
         }
         policy_factory = policy_factories[args.policy]
-        if args.command == "demo" and args.policy == "mixed-posture" and args.cans_per_color > 1:
-            from policies.posture_pickplace import busy_mixed_policy
-
-            policy_factory = busy_mixed_policy
         if args.command == "benchmark":
             if args.scene == "pipeline-mixed":
                 from scripts.benchmark import run_mixed_benchmark
@@ -155,8 +145,7 @@ def main():
             run_demo(
                 args.scene, args.episodes, viewer=not args.no_viewer,
                 record=args.record, belt_speed=args.belt_speed,
-                policy_factory=policy_factory, cycles=args.cycles,
-                cans_per_color=args.cans_per_color, config=config,
+                policy_factory=policy_factory, cycles=args.cycles, config=config,
             )
     elif args.command == "verify":
         from scripts.diagnostics import verify

@@ -38,17 +38,13 @@ def make_static_demo_env(*, camera=False, hard_reset=True):
     )
 
 
-def make_demo_env(scene, *, camera=False, hard_reset=True, belt_speed=None, multi_arm=True, cans_per_color=1):
+def make_demo_env(scene, *, camera=False, hard_reset=True, belt_speed=None, multi_arm=True):
     if scene == "static":
         if belt_speed is not None:
             raise ValueError("belt_speed applies only to scenes with a conveyor")
-        if cans_per_color != 1:
-            raise ValueError("cans_per_color applies only to pipeline scenes")
         return make_static_demo_env(camera=camera, hard_reset=hard_reset)
     if scene not in {"factory", "pipeline", "pipeline-mixed"}:
         raise ValueError("scene must be factory, pipeline, pipeline-mixed or static")
-    if cans_per_color != 1 and scene not in {"pipeline", "pipeline-mixed"}:
-        raise ValueError("cans_per_color applies only to pipeline scenes")
     config = FactoryConfig()
     if belt_speed is not None:
         config = replace(config, belt_speed=belt_speed)
@@ -65,9 +61,7 @@ def make_demo_env(scene, *, camera=False, hard_reset=True, belt_speed=None, mult
         if not multi_arm:
             raise ValueError(f"{scene} is available only for the multi-arm demo")
         posture_mode = "mixed" if scene == "pipeline-mixed" else "upright"
-        return MultiArmFactoryPickPlace(
-            scene="pipeline", posture_mode=posture_mode, cans_per_color=cans_per_color, **kwargs,
-        )
+        return MultiArmFactoryPickPlace(scene="pipeline", posture_mode=posture_mode, **kwargs)
     return FactoryLinePickPlace(**kwargs)
 
 
@@ -292,30 +286,23 @@ def run_stream_demo(config, episodes, policy_factory, viewer, record):
 
 def run_demo(
     scene="factory", episodes=1, *, viewer=True, record=False, belt_speed=None,
-    policy_factory=PickPlacePolicy, cycles=None, cans_per_color=1, config=None,
+    policy_factory=PickPlacePolicy, cycles=None, config=None,
 ):
     """运行分拣演示。录像保存最后一个回合。"""
     if episodes < 1:
         raise ValueError("episodes must be positive")
-    if config is not None and (
-        scene != "pipeline" or cycles is not None or belt_speed is not None or cans_per_color != 1
-    ):
-        raise ValueError("streaming requires pipeline without cycles, belt_speed or cans_per_color")
-    if scene == "pipeline" and cycles is None and belt_speed is None and cans_per_color == 1:
+    if config is not None and (scene != "pipeline" or cycles is not None or belt_speed is not None):
+        raise ValueError("streaming requires pipeline without cycles or belt_speed")
+    if scene == "pipeline" and cycles is None and belt_speed is None:
         run_stream_demo(config or FactoryConfig(speed_profile="V3"), episodes, policy_factory, viewer, record)
         return
     if scene not in {"pipeline", "pipeline-mixed"}:
         if cycles is not None:
             raise ValueError("cycles applies only to pipeline")
-        if cans_per_color != 1:
-            raise ValueError("cans_per_color applies only to pipeline scenes")
         cycles = 1
     elif cycles is None and not viewer:
         cycles = 3
-    env = make_demo_env(
-        scene, camera=record, hard_reset=not viewer, belt_speed=belt_speed,
-        cans_per_color=cans_per_color,
-    )
+    env = make_demo_env(scene, camera=record, hard_reset=not viewer, belt_speed=belt_speed)
     if scene == "factory":
         camera = ([-0.1, 0.0, 0.75], 2.8, 130.0, -30.0)
         pace = 0.02

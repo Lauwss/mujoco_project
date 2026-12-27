@@ -87,11 +87,11 @@ def format_trial_result(result):
     return f"整轮{summary}。{arms}"
 
 
-def _arm_outcome_after_step(sim, index, policy, previous_state, grasp_confirmed, missed, done, *, item_id=None, can_index=None):
+def _arm_outcome_after_step(sim, index, policy, previous_state, grasp_confirmed, missed, done, *, item_id=None):
     if missed:
         return "conveyor_miss", grasp_confirmed
     if previous_state == "GRASP" and policy.state == "LIFT":
-        _, grasp_confirmed = sim.gripper_contacts(index, can_index)
+        _, grasp_confirmed = sim.gripper_contacts(index)
         if not grasp_confirmed:
             return "grasp_timeout", grasp_confirmed
     if grasp_confirmed and (sim.single_arm or previous_state == "RELEASE" or policy.state == "RELEASE"):
@@ -99,10 +99,8 @@ def _arm_outcome_after_step(sim, index, policy, previous_state, grasp_confirmed,
             actual_bin = sim.env.landed_bin(item_id)
             if actual_bin is not None:
                 return ("success" if actual_bin == index else "wrong_bin"), grasp_confirmed
-        else:
-            placed = sim.succeeded() if sim.single_arm else sim.env._arm_success(index, can_index=can_index)
-            if placed:
-                return "success", grasp_confirmed
+        elif (sim.succeeded() if sim.single_arm else sim.env._arm_success(index)):
+            return "success", grasp_confirmed
     if policy.state == "DONE":
         return "placement_timeout", grasp_confirmed
     if done:
@@ -270,7 +268,6 @@ def evaluate_trial(env, policy_factory, *, max_steps=500, on_step=None, cycles=1
     posture_tilts = [[] for _ in policies]
     item_postures = [None] * arm_count
     item_tilts = [None] * arm_count
-    item_can_indices = [None] * arm_count
     completed = [0] * arm_count
     work_seconds = [0.0] * arm_count
     transport_seconds = [0.0] * arm_count
@@ -300,24 +297,20 @@ def evaluate_trial(env, policy_factory, *, max_steps=500, on_step=None, cycles=1
         if sim.single_arm:
             work_seconds[index] = elapsed
             return
-        can_index = item_can_indices[index]
-        if can_index is None:
-            can_index = active_cans[index] if active_cans[index] is not None else index
         posture = None
         tilt = item_tilts[index]
         if getattr(env, "posture_mode", None) == "mixed":
-            posture = item_postures[index] or env.conveyor.posture(can_index)
+            posture = item_postures[index] or env.conveyor.posture(index)
         start = first_times[index]
         start = elapsed if start is None else start
         work_seconds[index] += elapsed - start
         transport_seconds[index] += start - queued_at[index]
-        env.complete_item(index, placed=outcome == "success", refeed=pending(index), can_index=can_index)
+        env.complete_item(index, placed=outcome == "success", refeed=pending(index))
         if posture is not None:
             posture_outcomes[index].append((posture, outcome))
             if tilt is not None:
                 posture_tilts[index].append(tilt)
         item_postures[index] = item_tilts[index] = None
-        item_can_indices[index] = None
         first_steps[index] = first_times[index] = None
         grasp_confirmed[index] = False
         queued_at[index] = elapsed
@@ -330,24 +323,21 @@ def evaluate_trial(env, policy_factory, *, max_steps=500, on_step=None, cycles=1
             break
         before = sim.observations
         previous_states = [policy.state for policy in policies]
-        active_cans = None if sim.single_arm else [sim.active_can_index(index) for index in range(arm_count)]
-        on_belt_flags = None if sim.single_arm else env.conveyor.on_belt_flags()
+        on_belt = None if sim.single_arm else env.conveyor.on_belt_flags()
+        visible = None if sim.single_arm else env.conveyor.visible_flags()
         commands = []
         grasping = [False] * arm_count
         for index, (policy, observation) in enumerate(zip(policies, before)):
             finished = False
             if pending(index) and first_steps[index] is None:
                 start, end = pickup_ranges[index]
-                active_can = active_cans[index] if active_cans is not None else None
-                active_on_belt = active_can is not None and on_belt_flags[active_can]
-                if observation.can_visible and fed_at[index] is None:
+                if visible[index] and fed_at[index] is None:
                     fed_at[index] = elapsed
-                if observation.can_visible and active_on_belt and start <= observation.can_pos[0] <= end:
+                if observation.can_visible and on_belt[index] and start <= observation.can_pos[0] <= end:
                     first_steps[index] = step
                     first_times[index] = elapsed
-                    item_can_indices[index] = active_can
                     if getattr(env, "posture_mode", None) == "mixed":
-                        item_postures[index] = env.conveyor.posture(active_can)
+                        item_postures[index] = env.conveyor.posture(index)
                         item_tilts[index] = can_tilt_degrees(observation.can_quat)
                     if pickup_orientations[index] is None:
                         pickup_orientations[index] = observation.arm.eef_rpy
@@ -426,13 +416,8 @@ def evaluate_trial(env, policy_factory, *, max_steps=500, on_step=None, cycles=1
         for index, policy in enumerate(policies):
             if not pending(index):
                 continue
-            if active_cans is None:
-                can_index = index
-            else:
-                can_index = item_can_indices[index] if item_can_indices[index] is not None else active_cans[index]
-            item_missed = can_index in missed if can_index is not None else False
             if first_steps[index] is None:
-                if item_missed:
+                if index in missed:
                     finish(index, "conveyor_miss")
                 elif done:
                     finish(index, "episode_ended")
@@ -441,8 +426,7 @@ def evaluate_trial(env, policy_factory, *, max_steps=500, on_step=None, cycles=1
                 finish(index, "unexpected_collision")
                 continue
             outcome, grasp_confirmed[index] = _arm_outcome_after_step(
-                sim, index, policy, previous_states[index], grasp_confirmed[index], item_missed, done,
-                can_index=can_index,
+                sim, index, policy, previous_states[index], grasp_confirmed[index], index in missed, done,
             )
             if outcome is not None:
                 finish(index, outcome)

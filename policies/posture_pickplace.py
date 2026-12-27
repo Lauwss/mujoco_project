@@ -195,23 +195,6 @@ def default_lying_tuning():
     return replace(PickPlaceTuning(), place_height=0.83, release_height=0.845)
 
 
-def busy_mixed_upright_tuning():
-    return replace(PickPlaceTuning(), move_height=1.16, hover_offset=0.18, hover_timeout=240, approach_timeout=180)
-
-
-def busy_lying_tuning():
-    return replace(
-        PickPlaceTuning(), move_height=1.16, hover_offset=0.18,
-        hover_timeout=240, approach_timeout=180, place_height=0.88, release_height=0.90,
-    )
-
-
-def busy_mixed_policy(drop_xy):
-    return MixedPosturePolicy(
-        drop_xy, tuning=busy_mixed_upright_tuning(), lying_tuning=busy_lying_tuning(),
-    )
-
-
 class LyingPickPlacePolicy(PickPlacePolicy):
     """Pick and place a lying can using a top-down grasp across its diameter."""
 

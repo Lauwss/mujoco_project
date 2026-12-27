@@ -16,7 +16,6 @@ UPRIGHT = (1.0, 0.0, 0.0, 0.0)
 INLET_CAPTURE_DISTANCE = 0.05
 INLET_CLEARANCE = 0.16
 MIXED_INLET_CLEARANCE = 0.38
-MIXED_MULTI_INLET_CLEARANCE = 0.44
 INLET_TRANSIT_SECONDS = 2.0
 CAN_SPACING_MARGIN = 0.02
 POSTURE_MODES = ("upright", "mixed")
@@ -38,8 +37,7 @@ MIXED_CHUTE_RELEASE = {
 class Conveyor:
     def __init__(
         self, belt_speed, feed_delay_steps, *, can_names=None, feed_positions=None,
-        inlet_site=None, posture_mode="upright", can_colors=None, recycle_missed=False,
-        config=None, plan=None,
+        inlet_site=None, posture_mode="upright", config=None, plan=None,
     ):
         self.config = config
         self.plan = plan
@@ -72,10 +70,6 @@ class Conveyor:
             raise ValueError("mixed postures require an inlet site")
         self.posture_mode = posture_mode
         self.can_names = None if can_names is None else tuple(can_names)
-        self._can_colors = None if can_colors is None else tuple(int(color) for color in can_colors)
-        if self._can_colors is not None and self.can_names is not None and len(self._can_colors) != len(self.can_names):
-            raise ValueError("can_colors must have one entry per can")
-        self._recycle_missed = bool(recycle_missed)
         if feed_positions is not None:
             feed_positions = tuple(np.asarray(p, dtype=float) for p in feed_positions)
         if inlet_site is not None and feed_positions is not None:
@@ -179,13 +173,6 @@ class Conveyor:
             self._sim.forward()
         elif self._inlet_site is not None:
             self._inlet_queue = deque(range(len(self._cans)))
-            self._color_queues = None
-            self._color_rotation = None
-            if self._can_colors is not None:
-                self._color_queues = {color: deque() for color in sorted(set(self._can_colors))}
-                for index, color in enumerate(self._can_colors):
-                    self._color_queues[color].append(index)
-                self._color_rotation = deque(sorted(self._color_queues))
             self._last_fed_index = None
             self._feed_wait_steps = 0
             self._feed_from_inlet()
@@ -328,43 +315,10 @@ class Conveyor:
             for index, start in enumerate(pickup_starts)
         )
 
-    def _has_queued_cans(self):
-        if self._can_colors is None:
-            return bool(self._inlet_queue)
-        return any(self._color_queues.values())
-
-    def _pop_queued_can(self):
-        if self._can_colors is None:
-            return self._inlet_queue.popleft()
-        for _ in range(len(self._color_rotation)):
-            color = self._color_rotation.popleft()
-            self._color_rotation.append(color)
-            queue = self._color_queues.get(color)
-            if queue:
-                return queue.popleft()
-        raise IndexError("inlet queue is empty")
-
-    def _remove_queued_can(self, index):
-        if self._can_colors is None:
-            if index in self._inlet_queue:
-                self._inlet_queue.remove(index)
-            return
-        queue = self._color_queues.get(self._can_colors[index])
-        if queue is not None and index in queue:
-            queue.remove(index)
-
-    def _queue_can(self, index):
-        if self._can_colors is None:
-            self._inlet_queue.append(index)
-            return
-        self._color_queues[self._can_colors[index]].append(index)
-
     def _inlet_clearance(self):
-        if self.posture_mode != "mixed":
-            return INLET_CLEARANCE
-        if self._can_colors is not None:
-            return MIXED_MULTI_INLET_CLEARANCE
-        return MIXED_INLET_CLEARANCE
+        if self.posture_mode == "mixed":
+            return MIXED_INLET_CLEARANCE
+        return INLET_CLEARANCE
 
     def _feed_from_inlet(self, request=None):
         """Release the next can at the top of the chute when the entrance is clear."""
@@ -384,7 +338,7 @@ class Conveyor:
             self._slot_changed = True
             event.update(event="released", slot=state["slot"], qpos=sample[0].tolist(), qvel=sample[1].tolist())
             return event
-        if not self._has_queued_cans() or self._feed_wait_steps > 0:
+        if not self._inlet_queue or self._feed_wait_steps > 0:
             return None
         if self._last_fed_index is not None:
             previous = self._cans[self._last_fed_index]
@@ -394,7 +348,7 @@ class Conveyor:
                 not previous["entered_belt"] or previous_position < self._belt_start + clearance
             ):
                 return None
-        index = self._pop_queued_can()
+        index = self._inlet_queue.popleft()
         state = self._cans[index]
         if self.posture_mode == "mixed":
             posture = self._next_mixed_posture()
@@ -438,7 +392,8 @@ class Conveyor:
                 self._sim.forward()
                 self._slot_changed = True
             return
-        self._remove_queued_can(index)
+        if index in self._inlet_queue:
+            self._inlet_queue.remove(index)
         state["hidden_steps"] = 1
         state["entered_belt"] = False
         state["posture"] = None
@@ -447,7 +402,7 @@ class Conveyor:
         state["carry_width"] = None
         self._relocate_can(state, HIDE_POS)
         if refeed:
-            self._queue_can(index)
+            self._inlet_queue.append(index)
 
     def _write_pose(self, state, position, quat=UPRIGHT):
         pose = self._sim.data.qpos[state["qpos"]]
@@ -738,14 +693,6 @@ class Conveyor:
                     info["conveyor_miss"] = True
                     info.setdefault("conveyor_miss_indices", []).append(index)
                     if state["hidden_steps"]:
-                        if self._recycle_missed and self._inlet_site is not None:
-                            state["entered_belt"] = False
-                            state["posture"] = None
-                            state["carry_quat"] = None
-                            state["carry_flow"] = None
-                            state["carry_width"] = None
-                            self._remove_queued_can(index)
-                            self._queue_can(index)
                         self._relocate_can(state, HIDE_POS)
                     else:
                         self._relocate_can(state, state["feed_pos"])

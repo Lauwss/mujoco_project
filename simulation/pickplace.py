@@ -31,33 +31,15 @@ class PickPlaceSimulation:
         self.arms = [PandaArm(env, index) for index in range(len(env.robots))]
         self.arm = self.arms[0]
         self.single_arm = len(self.arms) == 1
+        names = None if self.single_arm else getattr(env, "can_names", None)
+        if names is None:
+            names = (env.objects[env.object_id].name,) if self.single_arm else tuple(
+                obj.name for obj in env.objects[:len(self.arms)]
+            )
+        self.can_names = tuple(names)
         self._stream = getattr(getattr(env, "config", None), "speed_profile", None) is not None
-        if self.single_arm:
-            self.can_names = (env.objects[env.object_id].name,)
-            self.can_color_indices = (0,)
-        else:
-            names = getattr(env, "can_names", None)
-            if names is None:
-                names = tuple(obj.name for obj in env.objects[:len(self.arms)])
-            self.can_names = tuple(names)
-            colors = getattr(env, "can_color_indices", None)
-            if colors is None:
-                if len(self.can_names) != len(self.arms):
-                    raise ValueError("one can observation is required for each robot")
-                colors = tuple(range(len(self.can_names)))
-            self.can_color_indices = tuple(int(color) for color in colors)
-            if len(self.can_color_indices) != len(self.can_names):
-                raise ValueError("can_color_indices must align with can_names")
-            if any(not 0 <= color < len(self.arms) for color in self.can_color_indices):
-                raise ValueError("can colour index is out of range")
-        self._arm_can_groups = tuple(
-            tuple(index for index, color in enumerate(self.can_color_indices) if color == arm)
-            for arm in range(len(self.arms))
-        )
-        if any(not group for group in self._arm_can_groups):
-            raise ValueError("each robot requires at least one can")
-        self._active_can_indices = [None] * len(self.arms)
-        self._flow_axis = getattr(getattr(env, "conveyor", None), "_flow_axis", 0)
+        if not self._stream and len(self.can_names) != len(self.arms):
+            raise ValueError("one can observation is required for each robot")
         self.observation = None
         self.observations = None
         self.last_action = None
@@ -81,49 +63,8 @@ class PickPlaceSimulation:
             else:
                 visible = True
         if isinstance(visible, (tuple, list, np.ndarray)):
-            values = [bool(value) for value in visible]
-        else:
-            values = [bool(visible)]
-        if len(values) == 1 and len(self.can_names) > 1:
-            return values * len(self.can_names)
-        if len(values) != len(self.can_names):
-            raise ValueError("conveyor visibility must have one entry per can")
-        return values
-
-    def active_can_index(self, arm_index=0):
-        if self._stream:
-            return self._target_slots[arm_index]
-        return self._active_can_indices[arm_index]
-
-    def _select_active_cans(self, visible):
-        positions = self.env.sim.data.body_xpos
-        pickup_ranges = getattr(self.env, "pickup_ranges", None)
-        for arm_index, group in enumerate(self._arm_can_groups):
-            if len(group) == 1:
-                active = group[0]
-            else:
-                current = self._active_can_indices[arm_index]
-                if current is not None and visible[current]:
-                    active = current
-                else:
-                    candidates = [index for index in group if visible[index]]
-                    if pickup_ranges is not None and self._flow_axis == 0:
-                        pickup_end = pickup_ranges[arm_index][1] + 0.02
-                        candidates = [
-                            index for index in candidates
-                            if float(positions[self.env.obj_body_id[self.can_names[index]], self._flow_axis])
-                            <= pickup_end
-                        ]
-                    if candidates:
-                        active = max(
-                            candidates,
-                            key=lambda index: float(
-                                positions[self.env.obj_body_id[self.can_names[index]], self._flow_axis]
-                            ),
-                        )
-                    else:
-                        active = None
-            self._active_can_indices[arm_index] = active
+            return [bool(value) for value in visible]
+        return [bool(visible)] * len(self.can_names)
 
     def candidates(self):
         """Snapshot each active item in world coordinates without changing its binding."""
@@ -159,12 +100,6 @@ class PickPlaceSimulation:
         if self._stream:
             self._last_sample = (obs, info)
         visible = self._visibility(info)
-        if self._stream:
-            target_slots = self._target_slots
-        else:
-            self._select_active_cans(visible)
-            target_slots = tuple(self._active_can_indices)
-            self._target_slots = target_slots
         model = self.env.sim.model._model
         data = self.env.sim.data._data
         finger_contacts = set()
@@ -175,11 +110,11 @@ class PickPlaceSimulation:
             slot = self._can_geoms.get(can_geom)
             arm = self._arm_geoms.get(finger_geom)
             if slot is not None and finger_geom in self._finger_geoms and arm is not None:
-                if target_slots[arm] == slot:
+                if self._target_slots[arm] == slot:
                     finger_contacts.add(arm)
 
         observations = []
-        for index, (arm, slot) in enumerate(zip(self.arms, target_slots)):
+        for index, (arm, slot) in enumerate(zip(self.arms, self._target_slots)):
             can_pos = can_quat = None
             if slot is not None:
                 name = self.can_names[slot]
@@ -212,10 +147,9 @@ class PickPlaceSimulation:
 
     def reset(self):
         self.last_action = None
-        self._active_can_indices = [None] * len(self.arms)
         obs = self.env.reset()
         self._target_ids = (None,) * len(self.arms)
-        self._target_slots = self._target_ids if self._stream else (None,) * len(self.arms)
+        self._target_slots = self._target_ids if self._stream else tuple(range(len(self.arms)))
         self._setup_contact_geoms()
         self._previous_grasping = (False,) * len(self.arms)
         return self._sample(obs, {})
@@ -350,9 +284,9 @@ class PickPlaceSimulation:
 
         return self._sample(obs, info), reward, done, info
 
-    def gripper_contacts(self, arm_index=0, can_index=None):
+    def gripper_contacts(self, arm_index=0):
         """Return any gripper contact and simultaneous contact of both fingerpads."""
-        slot = self._target_slots[arm_index] if can_index is None else can_index
+        slot = self._target_slots[arm_index]
         if slot is None:
             return False, False
         name = self.can_names[slot]

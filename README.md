@@ -204,9 +204,6 @@ conda run -n mujoco --no-capture-output python run.py demo --scene pipeline --ep
 # 无窗口运行三臂混合形态分拣（默认每臂 3 件）
 conda run -n mujoco --no-capture-output python run.py demo --scene pipeline-mixed --episodes 1 --seed 0
 
-# 高速多罐演示：0.1 m/s、每色 6 只罐头同时在途，三臂连续并行作业
-conda run -n mujoco --no-capture-output python run.py demo --scene pipeline-mixed --belt-speed 0.1 --cans-per-color 6 --seed 0
-
 # 三档带速下验收混合形态分拣
 conda run -n mujoco --no-capture-output python run.py benchmark --scene pipeline-mixed --policy mixed-posture --episodes 8
 
@@ -218,5 +215,5 @@ conda run -n mujoco --no-capture-output python run.py diagnose
 conda run -n mujoco --no-capture-output python run.py reachability
 ```
 
-演示的 `--scene` 可选 `factory`、`pipeline`、`pipeline-mixed` 或 `static`。`trace` 支持 `factory` 和 `static`，`benchmark` 支持 `factory`（默认）和 `pipeline-mixed`，`verify` 使用 `factory`。`pipeline-mixed` 演示使用 `mixed-posture` 策略（默认即为该策略），有窗口时持续补料运行。`demo` 的 `--cans-per-color` 默认为 1，仅对 `pipeline` 场景生效；设为 6 时每色 6 只罐头同时在途循环，按颜色轮转补料以减少同色等待，并使用演示专用抓取/等待参数，用于展示三臂连续协同忙线，不影响默认验收条件。`--record` 可与窗口模式一起使用，视频写入 `results/pickplace_demo.mp4`。
+演示的 `--scene` 可选 `factory`、`pipeline`、`pipeline-mixed` 或 `static`。`trace` 支持 `factory` 和 `static`，`benchmark` 支持 `factory`（默认）、`pipeline` 和 `pipeline-mixed`，`verify` 使用 `factory`。`pipeline-mixed` 演示使用 `mixed-posture` 策略（默认即为该策略），有窗口时持续补料运行。`--record` 可与窗口模式一起使用，视频写入 `results/pickplace_demo.mp4`。
 

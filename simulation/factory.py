@@ -93,15 +93,10 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
 
     def __init__(
         self, belt_speed=None, feed_delay_steps=None, *, config=None, scene="pipeline",
-        posture_mode="upright", cans_per_color=1, plan=None, **kwargs,
+        posture_mode="upright", plan=None, **kwargs,
     ):
         if scene != "pipeline":
             raise ValueError("multi-arm factory requires the pipeline scene")
-        if isinstance(cans_per_color, bool) or not isinstance(cans_per_color, (int, np.integer)) or cans_per_color < 1:
-            raise ValueError("cans_per_color must be a positive integer")
-        cans_per_color = int(cans_per_color)
-        arm_count = len(STATION_MATERIALS)
-        self.cans_per_color = cans_per_color
         config = config or FactoryConfig()
         overrides = {}
         if belt_speed is not None:
@@ -121,27 +116,15 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
         self.arm_base_positions = tuple(station_arm_positions())
         self.streaming = self.config.speed_profile is not None
         arm_count = len(self.arm_base_positions)
-        self.arm_count = arm_count
         if self.streaming:
             if belt_speed is not None or feed_delay_steps is not None:
                 raise ValueError("streaming speed and load are defined by the plan")
             if posture_mode != "upright":
                 raise ValueError("streaming pipeline supports upright posture only")
-            if cans_per_color != 1:
-                raise ValueError("streaming pipeline uses config.pool_size instead of cans_per_color")
             self.can_names = tuple(f"StreamCan{i}" for i in range(arm_count * self.config.pool_size))
             # The belt joint is driven after _pre_action and needs a full contact solve.
             kwargs["lite_physics"] = False
-        else:
-            self.can_names = ("Can",) + tuple(
-                f"Can{index}" for index in range(1, arm_count * cans_per_color)
-            )
-        self.can_color_indices = tuple(index % arm_count for index in range(len(self.can_names)))
-        self.arm_first_cans = tuple(
-            next(index for index, color in enumerate(self.can_color_indices) if color == arm)
-            for arm in range(arm_count)
-        )
-        self.slot_arms = self.can_color_indices
+        self.slot_arms = tuple(i % arm_count for i in range(len(self.can_names)))
         # Centerline grasp targets verified at these offsets from each arm.
         self.pickup_ranges = tuple((x - 0.15, x - 0.05) for x, _, _ in self.arm_base_positions)
 
@@ -159,8 +142,6 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
             can_names=self.can_names,
             inlet_site="pipeline_feed",
             posture_mode=posture_mode,
-            can_colors=self.can_color_indices if (not self.streaming and cans_per_color > 1) else None,
-            recycle_missed=(not self.streaming and cans_per_color > 1),
             config=self.config,
             plan=plan,
         )
@@ -180,7 +161,7 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
         self.objects = [CanObject(name=name) for name in self.can_names]
         self.stored_cans = [
             CanObject(name=f"StoredCan{arm}_{slot}")
-            for arm in range(self.arm_count) for slot in range(self.bin_capacity)
+            for arm in range(len(self.arm_base_positions)) for slot in range(self.bin_capacity)
         ]
         for index, can in enumerate(self.objects):
             material = STATION_MATERIALS[self.slot_arms[index]]
@@ -209,7 +190,7 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
             model.geom_name2id(name) for can in self.stored_cans for name in can.contact_geoms
         }
         bounds = []
-        for index in range(self.arm_count):
+        for index in range(len(self.arm_base_positions)):
             prefix = f"sortbox_{index}_1"
             low_walls = [model.geom_name2id(f"{prefix}_{axis}-1") for axis in ("x", "y")]
             high_walls = [model.geom_name2id(f"{prefix}_{axis}1") for axis in ("x", "y")]
@@ -221,8 +202,8 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
 
     def _reset_internal(self):
         super()._reset_internal()
-        self._bin_counts = [0] * self.arm_count
-        for index in range(self.arm_count):
+        self._bin_counts = [0] * len(self.arm_base_positions)
+        for index in range(len(self.arm_base_positions)):
             self._clear_bin(index)
 
     def _clear_bin(self, index):
@@ -246,7 +227,7 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
         if self.posture_mode == "mixed":
             return self._sample_mixed_drop_xy(index, rng=rng)
 
-        radius = self.objects[self.arm_first_cans[index]].horizontal_radius
+        radius = self.objects[index].horizontal_radius
         lower, upper = self._target_bin_xy_bounds[index]
         lower, upper = lower + radius + self.drop_wall_margin, upper - radius - self.drop_wall_margin
         center = self.target_bin_placements[index, :2]
@@ -302,15 +283,13 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
                 break
         return None
 
-    def complete_item(self, index, *, placed, refeed=False, item_id=None, can_index=None):
+    def complete_item(self, index, *, placed, refeed=False, item_id=None):
         """Transfer a landed can to storage and retire the active conveyor item."""
         slot = index
         if self.streaming:
             slot = self.conveyor.item_slots.get(item_id)
             if slot is None or self.slot_arms[slot] != index or refeed:
                 raise ValueError("invalid, stale or mismatched stream item")
-        elif can_index is not None:
-            slot = can_index
         if placed:
             archive = self.stored_cans[index * self.bin_capacity + self._bin_counts[index]]
             source, target = self.objects[slot].joints[0], archive.joints[0]
@@ -335,19 +314,17 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
                 return index
         return None
 
-    def _arm_success(self, index, *, item_id=None, can_index=None):
+    def _arm_success(self, index, *, item_id=None):
         if self.streaming:
             slot = self.conveyor.item_slots.get(item_id)
             return slot is not None and self.slot_arms[slot] == index and self.landed_bin(item_id) == index
-        if can_index is None:
-            can_index = index
-        name = self.can_names[can_index]
+        name = self.can_names[index]
         position = self.sim.data.body_xpos[self.obj_body_id[name]]
         lower, upper = self._target_bin_xy_bounds[index]
-        can = self.objects[can_index]
+        can = self.objects[index]
         gripper = self.robots[index].gripper["right"]
         z_limits = self.success_z_limits
-        if self.posture_mode == "mixed" and self.conveyor.posture(can_index) != "upright":
+        if self.posture_mode == "mixed" and self.conveyor.posture(index) != "upright":
             z_limits = self.mixed_lying_z_limits
         return bool(
             np.all((lower < position[:2]) & (position[:2] < upper))
@@ -359,15 +336,14 @@ class MultiArmFactoryPickPlace(FactoryLinePickPlace):
     def _check_success(self):
         if self.streaming:
             self.objects_in_bins.fill(0)
-            successes = [False] * self.arm_count
+            successes = [False] * len(self.arm_base_positions)
             for item_id, slot, arm in self.conveyor.active_items():
                 if self.landed_bin(item_id) == arm:
                     self.objects_in_bins[slot] = 1
                     successes[arm] = True
             self.arm_successes = tuple(successes)
             return all(successes)
-        successes = [self._arm_success(index) for index in range(self.arm_count)]
-        self.objects_in_bins[:] = 0
-        self.objects_in_bins[:len(successes)] = [int(value) for value in successes]
+        successes = [self._arm_success(index) for index in range(len(self.can_names))]
+        self.objects_in_bins[:] = [int(value) for value in successes]
         self.arm_successes = tuple(successes)
         return all(successes)
